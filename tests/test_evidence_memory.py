@@ -81,6 +81,20 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(heading, 180.)
         self.assertEqual(agent.memory_view_index, 1)
 
+    def test_consensus_requires_same_entity_and_changed_footprint(self):
+        from AVDN.navigation import Agent
+        agent = Agent.__new__(Agent)
+        agent.consensus_memory = True
+        agent.memory = {}
+        agent.event = Mock()
+        agent.move = Mock()
+        agent.memory_reobservation_pose = Mock(return_value=([1., 0.], 0.))
+        self.assertFalse(agent.confirmation_consistent(self.candidate, self.view))
+        self.assertFalse(agent.confirmation_consistent(self.candidate, self.view))
+        changed = dict(self.view, world_corners_xy_m=[[-3, 0], [7, 0], [7, 10], [-3, 10]])
+        self.assertTrue(agent.confirmation_consistent(self.candidate, changed))
+        self.assertNotIn('tentative_final', agent.memory)
+
 
 if __name__ == '__main__':
     unittest.main()
