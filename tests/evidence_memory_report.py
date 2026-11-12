@@ -5,11 +5,15 @@ from math import comb
 from pathlib import Path
 
 
-def report(root, dataset):
+def report(root, dataset, variants=('off', 'full')):
+    if len(variants) != 2 or variants[0] == variants[1]:
+        raise ValueError('Choose two distinct variants for a paired comparison')
     root = Path(root)
     planned = json.loads((root / 'sample_manifest.json').read_text())['episode_ids']
     evaluations = {}
-    for variant in ('off', 'full'):
+    costs = {}
+    inputs = {}
+    for variant in variants:
         folder = root / variant / 'avdn' if dataset == 'avdn' else root / variant
         path = folder / 'evaluation.json'
         if not path.exists():
@@ -19,17 +23,27 @@ def report(root, dataset):
         evaluations[variant] = {row['episode_id']: row for row in rows}
         if set(evaluations[variant]) != set(planned):
             raise ValueError('Evaluated episodes differ from the frozen sample')
+        costs[variant] = dict(requests=0, rounds=0, tool_calls=0, interface_failures=0)
+        inputs[variant] = {}
         for episode in planned:
             result = folder / 'episodes' / episode / 'result.json'
             if not result.exists() or not json.loads(result.read_text()).get('completed'):
                 return dict(complete=False, waiting_for=str(result))
+            data = json.loads(result.read_text())
+            inputs[variant][episode] = data['input_sha256']
+            costs[variant]['requests'] += data['model_requests']
+            costs[variant]['rounds'] += data['rounds']
+            costs[variant]['tool_calls'] += len(data['tool_calls'])
+            costs[variant]['interface_failures'] += data['termination'] == 'interface_error'
+    if inputs[variants[0]] != inputs[variants[1]]:
+        raise ValueError('Paired public inputs differ')
     thresholds = (0.3, 0.4) if dataset == 'avdn' else (None,)
     metrics = []
     for threshold in thresholds:
         pairs = []
         for episode in planned:
             pair = []
-            for variant in ('off', 'full'):
+            for variant in variants:
                 row = evaluations[variant][episode]
                 success = row['success'] if threshold is None else (row.get('iou') or 0) > threshold
                 pair.append(bool(success))
@@ -41,9 +55,10 @@ def report(root, dataset):
         metrics.append(dict(iou_threshold=threshold, baseline=sum(p[0] for p in pairs),
                             module=sum(p[1] for p in pairs), gained=gained, lost=lost,
                             exact_mcnemar_p=p, count=len(planned)))
-    result = dict(complete=True, dataset=dataset, metrics=metrics,
+    result = dict(complete=True, dataset=dataset, variants=variants, metrics=metrics, costs=costs,
                   scope='Previously evaluated development sample; independent validation pending')
-    (root / 'paired_report.json').write_text(json.dumps(result, indent=2))
+    name = 'paired_report.json' if tuple(variants) == ('off', 'full') else '_vs_'.join(variants) + '.json'
+    (root / name).write_text(json.dumps(result, indent=2))
     return result
 
 
@@ -51,5 +66,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root')
     parser.add_argument('--dataset', choices=('avdn', 'satnav'), required=True)
+    parser.add_argument('--variants', nargs=2, default=['off', 'full'],
+                        choices=['off', 'full', 'no_proposals', 'no_association', 'no_conditional_negative'])
     args = parser.parse_args()
-    print(json.dumps(report(args.root, args.dataset), indent=2))
+    print(json.dumps(report(args.root, args.dataset, args.variants), indent=2))
