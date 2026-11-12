@@ -12,11 +12,15 @@ from .config import MAX_ROUNDS, MAX_TOOLS_PER_ROUND
 class Agent:
     def __init__(self, episode, environment, model, sam3, output, max_rounds=MAX_ROUNDS, max_tools=MAX_TOOLS_PER_ROUND, grounders=None, observation_grounder=None, observation_query_mode="full", evidence_memory='off'):
         self.adaptive_instruction = evidence_memory == 'adaptive_instruction'
-        self.deferred_instruction = evidence_memory == 'deferred_instruction' or self.adaptive_instruction
-        self.history_independent = evidence_memory == 'history_independent'
+        self.review_triggered = evidence_memory in ('review_instruction', 'review_independent')
+        self.review_memory_active = False
+        self.deferred_instruction = evidence_memory in ('deferred_instruction', 'review_instruction') or self.adaptive_instruction
+        self.history_independent = evidence_memory in ('history_independent', 'review_independent')
         evidence_memory = {'deferred_instruction': 'instruction_graph',
                            'adaptive_instruction': 'instruction_graph',
-                           'history_independent': 'independent_no_write'}.get(evidence_memory, evidence_memory)
+                           'history_independent': 'independent_no_write',
+                           'review_instruction': 'instruction_graph',
+                           'review_independent': 'independent_no_write'}.get(evidence_memory, evidence_memory)
         if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence', 'instruction_graph', 'instruction_no_temporal', 'instruction_isolated'):
             raise ValueError('Unknown evidence memory variant')
         self.evidence_memory = None
@@ -87,6 +91,7 @@ class Agent:
 
     def ask(self, mode, views, tools, candidate=None, feedback=None):
         feedback=list(feedback or [])
+        memory_ready = not self.review_triggered or self.review_memory_active
         map_evidence = []
         if self.visual_evidence and not (self.independent_review and mode == 'review'):
             summary = self.evidence_memory.summarize(
@@ -100,7 +105,7 @@ class Agent:
             observed = {v['view_id']: v for v in self.env.views.values()
                         if v['source'] == 'main' and v['view_id'] in self.allowed}
             observed[views[0]['view_id']] = views[0]
-            use_visual_memory = not self.history_memory or len(observed) > 1 or bool(map_evidence)
+            use_visual_memory = memory_ready and (not self.history_memory or len(observed) > 1 or bool(map_evidence))
             if use_visual_memory:
                 memory_view = build_memory_view(list(observed.values()), self.trajectory,
                                                 self.output / 'memory_maps', f'memory-{self.model.cursor:03d}',
@@ -114,7 +119,7 @@ class Agent:
                 from .tools.instruction_memory import retrieve_memory
                 context['instruction_constraints'] = retrieve_memory(
                     self.instruction_memory, temporal=self.temporal_instruction)
-            if self.alternative_memory and (not self.history_independent or self.round > 0):
+            if self.alternative_memory and memory_ready and (not self.history_independent or self.round > 0):
                 if mode == 'review':
                     context['alternative_candidate_contract'] = True
                 elif self.alternative_edges:
@@ -199,6 +204,8 @@ class Agent:
             answer=self.ask('review',[main,detail],0,candidate=review_candidate,feedback=feedback)
             self.remember(answer)
             if answer['verdict']!='confirm':
+                if self.review_triggered and proposal['target'] == 'final':
+                    self.review_memory_active = True
                 if self.consensus_memory:
                     self.memory.pop('tentative_final', None)
                 self.record_evidence(candidate, main, answer, proposal['target'])
@@ -358,7 +365,8 @@ class Agent:
             if self.compile_instruction and not self.deferred_instruction:
                 self.initialize_instruction_memory()
             for self.round in range(self.max_rounds):
-                if self.deferred_instruction and self.round > 0 and self.instruction_memory is None:
+                if (self.deferred_instruction and self.round > 0 and self.instruction_memory is None
+                        and (not self.review_triggered or self.review_memory_active)):
                     self.initialize_instruction_memory()
                 main=self.env.main(self.position,self.heading,f'r{self.round:02d}-main')
                 if not self.memory['visits'] or self.memory['visits'][-1]['view_id']!=main['view_id']:

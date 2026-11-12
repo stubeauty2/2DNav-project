@@ -29,7 +29,7 @@ def main():
     run.add_argument('--max-requests', type=int, default=48)
     run.add_argument('--ray-region-stop', action='store_true')
     run.add_argument('--search-prior', action='store_true')
-    run.add_argument('--evidence-memory', choices=['off', 'full', 'no_association', 'no_conditional_negative','no_proposals','active','consensus','visual','visual_evidence','visual_alternatives','alternatives_no_write','visual_independent','independent_no_write','history_evidence','instruction_graph','instruction_no_temporal','instruction_isolated','deferred_instruction','adaptive_instruction','history_independent'], default='off')
+    run.add_argument('--evidence-memory', choices=['off', 'full', 'no_association', 'no_conditional_negative','no_proposals','active','consensus','visual','visual_evidence','visual_alternatives','alternatives_no_write','visual_independent','independent_no_write','history_evidence','instruction_graph','instruction_no_temporal','instruction_isolated','deferred_instruction','adaptive_instruction','history_independent','review_instruction','review_independent'], default='off')
     evaluate = sub.add_parser('evaluate')
     evaluate.add_argument('--root', required=True)
     args = parser.parse_args()
