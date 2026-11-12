@@ -36,7 +36,7 @@ def build_memory_view(views, trajectory, output, view_id, size=768):
     background.alpha_composite(canvas)
     image = background.convert('RGB')
     draw = ImageDraw.Draw(image)
-    points = project(np.linalg.inv(transform), [p['xy_m'] for p in trajectory])
+    points = project(np.linalg.inv(transform), [p['xy_m'] for p in trajectory]) if trajectory else []
     points = [tuple(p) for p in points]
     if len(points) > 1:
         draw.line(points, fill='#ffcc66', width=3)
