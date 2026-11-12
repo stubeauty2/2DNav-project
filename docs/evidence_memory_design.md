@@ -173,3 +173,11 @@ AVDN visual_alternatives 完成二十条，两个 IoU 阈值均为 5/20，相对
 AVDN 关闭空间写入消融已完成，alternatives_no_write 与 visual_alternatives 均为 5/20，成功集合相同，前者请求数为 151、后者为 163。新增空间写入未证明成功率贡献。AVDN 实体级审计记录 11 个被提出的替代实体，其中 8 个后来进入复核；存在已拒绝实体被再次作为替代项提出并反复复核的循环。审计文件为 avdn_development20/alternative_uptake_audit.json，计数采用首次提出后的候选多边形 IoU 至少 0.5 匹配。该审计支持进一步检查关系图中的重复访问与证据有效条件。
 
 SatNav 完整版本已完成，为 9/20，相对 visual_evidence 的 11/20 丢失两条、无新增成功，请求数 237→267，输入 token 1,872,443→2,329,166。关闭空间写入消融已启动并使用完整版本请求日志进行共同前缀回放。当前两个数据集的完整替代候选原型均未达到提升目标。
+
+### 历史判断反馈的独立复核消融
+
+SatNav 完整版本有 11 条替代框因坐标超出 [0,1000] 被过滤。Berlin-3-95 的复核理由明确引用历史实体 e1 的 supported 状态；Auckland-1-1222 引用历史实体 e2，并返回当前相机范围以外的框。虽然 Model.request 对 review 的普通 memory 字段只保留 confirmed_auxiliary，visual_memory_contract 中的证据状态及地图标注仍向复核提供了历史判断，存在反馈影响。
+
+visual_independent 保持决策端的候选证据、替代关系和地图标注，复核端使用当前相机视图与无候选状态标注的 RGB 历史地图。替代候选输出协议及其写入规则继续沿用完整版本。相同实体在后续复核中不再通过该地图字段收到先前的判定。增加了实际栅格循环测试，确认决策读取证据而复核上下文排除该字段，相关 11 项测试通过。
+
+两个数据集各二十条 visual_independent 已启动，使用 visual_alternatives 日志进行共同前缀回放。SatNav alternatives_no_write 同时继续运行。独立复核机制的成功率作用仍待结果验证。
