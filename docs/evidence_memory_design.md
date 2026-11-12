@@ -215,3 +215,7 @@ SatNav independent_no_write 在第三条轨迹 Berlin-3-95 中连续三次收到
 新实验位于 avdn_qwen37flash_development20 和 satnav_qwen37flash_development20，沿用相同二十条开发输入。AVDN 顺序运行 off/visual_evidence，SatNav 顺序运行 off/visual_independent。这两个模块配置依据先前开发结果选择，属于开发比较，独立验证仍待完成。所有新请求均使用 Flash，基线与模块组同时重跑。配对报告增加复核模型一致性检查。
 
 预算预留新增 Flash 的北京地区最高价格档上界，输入每百万 1.2 元、输出每百万 4.8 元，较短输入也按此保守上界记账。该账本不能视为实际账单，模型 token 用量继续单列。价格于 2026-11-12 核对。[官方模型价格](https://help.aliyun.cn/zh/model-studio/qwen3-7-flash)
+
+Flash 首批实际日志确认所有决策及复核均使用 qwen3.7-flash。SatNav 三条轨迹因 explore/offset 响应附带 view_id 而触发严格字段检查，三次修复后仍返回同样字段。offset 动作只由当前位置、turn_deg 和 step_scale 定义，新增格式归一化只移除非空字符串 view_id，未知 point 等字段仍拒绝。14 项回归及实际栅格循环测试通过。
+
+为统一接口行为，首批两个进程已停止，原请求和结果保留。修正后的配对批次位于 avdn_qwen37flash_v2_development20 与 satnav_qwen37flash_v2_development20。两组均使用相同修正，并从各自首批同名版本回放完全匹配的请求前缀，首次输入分歧后继续在线调用。两个新批次已启动。首批部分结果不用于完整配对成功率比较。
