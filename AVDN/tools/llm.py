@@ -70,6 +70,9 @@ class Model:
             # object without anchoring on earlier guesses about different candidates.
             safe['memory']={'confirmed_auxiliary':safe.get('memory',{}).get('confirmed_auxiliary',[])}
         system=self.review_prompt if context.get('mode')=='review' else self.decision_prompt
+        if context.get('mode') == 'instruction_memory':
+            from .instruction_memory import SYSTEM as MEMORY_SYSTEM
+            system = MEMORY_SYSTEM
         if context.get('mode') == 'review' and context.get('alternative_candidate_contract'):
             system += ('\nAlso return an alternatives array with zero to two nearby visible candidate objects '
                        'that could better match the instruction. Each item must contain view_id, bbox in '

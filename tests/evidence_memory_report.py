@@ -92,6 +92,6 @@ if __name__ == '__main__':
     parser.add_argument('root')
     parser.add_argument('--dataset', choices=('avdn', 'satnav'), required=True)
     parser.add_argument('--variants', nargs=2, default=['off', 'full'],
-                        choices=['off', 'full', 'no_proposals', 'no_association', 'no_conditional_negative', 'active','consensus','visual','visual_evidence','visual_alternatives','alternatives_no_write','visual_independent','independent_no_write','history_evidence'])
+                        choices=['off', 'full', 'no_proposals', 'no_association', 'no_conditional_negative', 'active','consensus','visual','visual_evidence','visual_alternatives','alternatives_no_write','visual_independent','independent_no_write','history_evidence','instruction_graph','instruction_no_temporal'])
     args = parser.parse_args()
     print(json.dumps(report(args.root, args.dataset, args.variants), indent=2))

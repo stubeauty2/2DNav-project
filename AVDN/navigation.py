@@ -11,7 +11,7 @@ from .config import MAX_ROUNDS, MAX_TOOLS_PER_ROUND
 
 class Agent:
     def __init__(self, episode, environment, model, sam3, output, max_rounds=MAX_ROUNDS, max_tools=MAX_TOOLS_PER_ROUND, grounders=None, observation_grounder=None, observation_query_mode="full", evidence_memory='off'):
-        if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence'):
+        if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence', 'instruction_graph', 'instruction_no_temporal'):
             raise ValueError('Unknown evidence memory variant')
         self.evidence_memory = None
         self.active_memory = evidence_memory == 'active'
@@ -19,13 +19,16 @@ class Agent:
         self.alternative_memory = evidence_memory in ('visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write')
         self.retain_alternatives = evidence_memory in ('visual_alternatives', 'visual_independent')
         self.independent_review = evidence_memory in ('visual_independent', 'independent_no_write')
-        self.visual_memory = evidence_memory in ('visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence')
-        self.visual_evidence = evidence_memory in ('visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence')
-        self.history_memory = evidence_memory == 'history_evidence'
+        self.visual_memory = evidence_memory in ('visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence', 'instruction_graph', 'instruction_no_temporal')
+        self.visual_evidence = evidence_memory in ('visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence', 'instruction_graph', 'instruction_no_temporal')
+        self.history_memory = evidence_memory in ('history_evidence', 'instruction_graph', 'instruction_no_temporal')
+        self.instruction_memory = None
+        self.compile_instruction = evidence_memory in ('instruction_graph', 'instruction_no_temporal')
+        self.temporal_instruction = evidence_memory != 'instruction_no_temporal'
         self.alternative_edges = []
         self.memory_view_ids = set()
         self.unresolved_observations = []
-        self.remember_proposals = evidence_memory not in ('off', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence')
+        self.remember_proposals = evidence_memory not in ('off', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence', 'instruction_graph', 'instruction_no_temporal')
         if evidence_memory not in ('off', 'visual'):
             from .tools.evidence_memory import EvidenceMemory
             self.evidence_memory = EvidenceMemory(
@@ -101,6 +104,10 @@ class Agent:
                 views = list(views) + [memory_view]
         for attempt in range(3):
             context=self.context(mode,feedback,tools,candidate)
+            if self.instruction_memory is not None:
+                from .tools.instruction_memory import retrieve_memory
+                context['instruction_constraints'] = retrieve_memory(
+                    self.instruction_memory, temporal=self.temporal_instruction)
             if self.alternative_memory:
                 if mode == 'review':
                     context['alternative_candidate_contract'] = True
@@ -321,8 +328,29 @@ class Agent:
                 overlay=self.env.tool_overlay(view,valid,f'r{self.round:02d}-{name}{tool_index}')
         return result,overlay
 
+    def initialize_instruction_memory(self):
+        from .tools.instruction_memory import validate_memory
+        turns = self.episode['agent_input']['turns']
+        feedback = []
+        for attempt in range(3):
+            record = self.model.request(dict(mode='instruction_memory', turns=turns, feedback=feedback), [])
+            if record['status'] != 'ok':
+                feedback.append(dict(error='Memory extraction request failed'))
+                continue
+            try:
+                self.instruction_memory = validate_memory(parse_action(record['response']['text']), turns)
+            except (ValueError, KeyError, TypeError) as exc:
+                feedback.append(dict(error=str(exc)))
+                continue
+            save_json(self.output / 'instruction_memory.json', self.instruction_memory)
+            self.event('instruction_memory_created', memory=self.instruction_memory)
+            return
+        raise Halt('interface_error')
+
     def run(self):
         try:
+            if self.compile_instruction:
+                self.initialize_instruction_memory()
             for self.round in range(self.max_rounds):
                 main=self.env.main(self.position,self.heading,f'r{self.round:02d}-main')
                 if not self.memory['visits'] or self.memory['visits'][-1]['view_id']!=main['view_id']:

@@ -1,0 +1,83 @@
+"""Provenance, temporal retrieval and normal-loop checks for instruction memory."""
+import copy
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from AVDN.tools.instruction_memory import validate_memory, retrieve_memory
+
+
+class InstructionMemoryTests(unittest.TestCase):
+    def setUp(self):
+        self.turns = [dict(turn_id='t0', text='Go north to the red roof.'),
+                      dict(turn_id='t1', text='Correction: go south to the same red roof.')]
+        self.value = dict(action='instruction_memory', reason='Explicit correction', nodes=[
+            dict(id='c1', turn_id='t0', quote='Go north', kind='motion', frame='world', supersedes=[]),
+            dict(id='c2', turn_id='t1', quote='go south', kind='motion', frame='world', supersedes=['c1'])])
+
+    def test_temporal_ablation_retains_same_quotes(self):
+        validate_memory(self.value, self.turns)
+        full = retrieve_memory(self.value)
+        ablated = retrieve_memory(self.value, temporal=False)
+        self.assertEqual(full['nodes'][0]['state'], 'superseded')
+        self.assertEqual(ablated['nodes'][0]['state'], 'retained')
+        self.assertEqual([n['quote'] for n in full['nodes']], [n['quote'] for n in ablated['nodes']])
+        self.assertEqual(ablated['nodes'][1]['supersedes'], [])
+
+    def test_invented_quote_and_forward_edge_are_rejected(self):
+        value = copy.deepcopy(self.value)
+        value['nodes'][0]['quote'] = 'Go east'
+        with self.assertRaises(ValueError):
+            validate_memory(value, self.turns)
+        value = copy.deepcopy(self.value)
+        value['nodes'][0]['supersedes'] = ['c2']
+        with self.assertRaises(ValueError):
+            validate_memory(value, self.turns)
+
+    def test_compilation_and_retrieval_in_navigation_loop(self):
+        from AVDN.agent.io import read_jsonl
+        from AVDN.navigation import Agent
+        from AVDN.tools.sam3 import SAM3
+        from SatNav.environment import Environment
+        source = Path('out/satnav/pilot_20261109/inputs.jsonl')
+        if not source.exists():
+            self.skipTest('Frozen raster fixture required')
+        entry = dict(read_jsonl(source)[0], initialization=dict(direction=0., final_target='test', auxiliary=[]))
+        test = self
+
+        class Model:
+            cursor = 0
+
+            def __init__(self):
+                self.successful_views = set()
+
+            def request(self, context, views):
+                self.successful_views.update(v['view_id'] for v in views)
+                if self.cursor == 0:
+                    test.assertEqual(context['mode'], 'instruction_memory')
+                    turn = context['turns'][0]
+                    action = dict(action='instruction_memory', reason='Source instruction', nodes=[dict(
+                        id='c1', turn_id=turn['turn_id'], quote=turn['text'],
+                        kind='spatial_relation', frame='speaker', supersedes=[])])
+                else:
+                    test.assertEqual(len(context['instruction_constraints']['nodes']), 1)
+                    action = dict(view_id=views[0]['view_id'], bbox=[400, 400, 600, 600], reason='Test')
+                    action.update(dict(action='locate', target='final') if self.cursor == 1
+                                  else dict(action='review', verdict='confirm'))
+                self.cursor += 1
+                return dict(status='ok', response=dict(text=json.dumps(action)))
+
+        with tempfile.TemporaryDirectory() as directory:
+            env = Environment(entry['environment'], Path(directory) / 'views')
+            try:
+                agent = Agent(entry, env, Model(), SAM3(), directory, evidence_memory='instruction_graph')
+                self.assertEqual(agent.run()['termination'], 'confirmed_final')
+                self.assertEqual(agent.model.cursor, 3)
+                self.assertTrue((Path(directory) / 'instruction_memory.json').exists())
+            finally:
+                env.close()
+
+
+if __name__ == '__main__':
+    unittest.main()
