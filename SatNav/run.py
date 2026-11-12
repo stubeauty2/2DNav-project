@@ -30,7 +30,7 @@ def check_transport_result(result, output):
         raise RuntimeError('API transport failure; batch stopped. See transport_failure.json')
 
 
-def run(root, model='qwen3.8-flash', limit=0, grounder='sam3', prompt_variant='baseline', route_guidance=False, route_guard=False, route_stop_gate=False, semantic_route=False, bounded_exploration=False, partial_route=False, max_rounds=12, max_requests=48, ray_region_stop=False, search_prior=False):
+def run(root, model='qwen3.8-flash', limit=0, grounder='sam3', prompt_variant='baseline', route_guidance=False, route_guard=False, route_stop_gate=False, semantic_route=False, bounded_exploration=False, partial_route=False, max_rounds=12, max_requests=48, ray_region_stop=False, search_prior=False, evidence_memory="off"):
     root = Path(root)
     if search_prior and (not partial_route or semantic_route):
         raise ValueError('search_prior requires partial_route and excludes semantic_route')
@@ -85,7 +85,7 @@ def run(root, model='qwen3.8-flash', limit=0, grounder='sam3', prompt_variant='b
         raise ValueError('Selected grounding service is unavailable: ' + grounder)
     # Hash imported base implementation as well as SatNav adaptations.
     files = [p for package in ('AVDN', 'SatNav') for p in Path(package).rglob('*.py')]
-    settings = dict(model=model, grounder=grounder, prompt_variant=prompt_variant,
+    settings = dict(evidence_memory=evidence_memory, model=model, grounder=grounder, prompt_variant=prompt_variant,
                     route_guidance=route_guidance, route_guard=route_guard, route_stop_gate=route_stop_gate, route_plans_sha256=digest(route_plans), public_sha256=digest(episodes),
                     semantic_route=semantic_route, semantic_plans_sha256=digest(semantic_plans),
                     bounded_exploration=bounded_exploration,
@@ -137,7 +137,7 @@ def run(root, model='qwen3.8-flash', limit=0, grounder='sam3', prompt_variant='b
                 agent_type=PriorSearchAgent
                 extras['search_prior']=search_priors.get(entry['episode_id'])
             result = agent_type(entry, env, client, grounders['sam3'], output,
-                           max_rounds=max_rounds,
+                           max_rounds=max_rounds, evidence_memory=evidence_memory,
                            grounders=grounders, observation_grounder=grounder,
                            route_diagnostics=route_plans.get(entry['episode_id']),route_guard=route_guard,
                            route_stop_gate=route_stop_gate,bounded_exploration=bounded_exploration,**extras).run()

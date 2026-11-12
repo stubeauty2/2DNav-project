@@ -29,6 +29,7 @@ def main():
     run.add_argument('--max-requests', type=int, default=48)
     run.add_argument('--ray-region-stop', action='store_true')
     run.add_argument('--search-prior', action='store_true')
+    run.add_argument('--evidence-memory', choices=['off', 'full', 'no_association', 'no_conditional_negative'], default='off')
     evaluate = sub.add_parser('evaluate')
     evaluate.add_argument('--root', required=True)
     args = parser.parse_args()
@@ -40,7 +41,7 @@ def main():
         initialize(args.root, args.model)
     elif args.command == 'run':
         from .run import run
-        run(args.root, args.model, args.limit, args.grounder, args.prompt_variant, args.route_guidance, args.route_guard, args.route_stop_gate, args.semantic_route, args.bounded_exploration, args.partial_route, args.max_rounds, args.max_requests, args.ray_region_stop, args.search_prior)
+        run(args.root, args.model, args.limit, args.grounder, args.prompt_variant, args.route_guidance, args.route_guard, args.route_stop_gate, args.semantic_route, args.bounded_exploration, args.partial_route, args.max_rounds, args.max_requests, args.ray_region_stop, args.search_prior, evidence_memory=args.evidence_memory)
     else:
         from .evaluate import evaluate
         print(evaluate(args.root))

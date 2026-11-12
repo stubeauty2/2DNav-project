@@ -21,7 +21,7 @@ def run(args):
     if args.limit:episodes=episodes[:args.limit]
     key=os.environ.get('DASHSCOPE_API_KEY') or os.environ.get('API_KEY')
     if not key:raise ValueError('Set DASHSCOPE_API_KEY in the process environment')
-    settings=dict(runtime_sha256=runtime_hash(),model=args.model,enable_thinking=args.thinking_budget>0,thinking_budget=args.thinking_budget,
+    settings=dict(evidence_memory=getattr(args,'evidence_memory','off'),runtime_sha256=runtime_hash(),model=args.model,enable_thinking=args.thinking_budget>0,thinking_budget=args.thinking_budget,
         max_rounds=MAX_ROUNDS,max_tools_per_round=MAX_TOOLS_PER_ROUND,max_requests=MAX_REQUESTS,
         max_output_tokens=MAX_OUTPUT_TOKENS,budget_path=str(Path(args.budget).resolve()),
         budget_cny=BUDGET_CNY,sam3_url=args.sam3_url,
@@ -51,7 +51,7 @@ def run(args):
                 enable_thinking=args.thinking_budget>0,thinking_budget=args.thinking_budget)
             sam=SAM3(args.sam3_url)
             grounders=dict(dino=GroundingDINO(args.dino_url),locate_anything=LocateAnything(args.locate_anything_url))
-            result=Agent(entry,env,model,sam,directory,grounders=grounders,observation_grounder=args.observation_grounder,observation_query_mode=args.observation_query_mode).run()
+            result=Agent(entry,env,model,sam,directory,evidence_memory=getattr(args,'evidence_memory','off'),grounders=grounders,observation_grounder=args.observation_grounder,observation_query_mode=args.observation_query_mode).run()
             print(__import__('json').dumps(result,ensure_ascii=False),flush=True)
             if result['termination']=='budget_limit':break
         finally:env.close()
@@ -64,6 +64,7 @@ def main():
         p=sub.add_parser(command);p.add_argument('--root',required=True)
         if command=='prepare':p.add_argument('--count',type=int,default=10)
         if command=='run':
+            p.add_argument('--evidence-memory',choices=['off','full','no_association','no_conditional_negative'],default='off')
             p.add_argument('--limit',type=int,default=0);p.add_argument('--model',default=DEFAULT_MODEL)
             p.add_argument('--budget',required=True);p.add_argument('--thinking-budget',type=int,default=0);p.add_argument('--sam3-url',default=SAM3_URL)
             p.add_argument('--dino-url',default=DINO_URL)

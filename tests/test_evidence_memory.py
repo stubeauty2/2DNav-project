@@ -1,0 +1,42 @@
+"""Regression checks for conditional spatial evidence."""
+import unittest
+
+from AVDN.tools.evidence_memory import EvidenceMemory
+
+
+class EvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.candidate = dict(polygon_xy_m=[[0, 0], [2, 0], [2, 2], [0, 2]],
+                              center_xy_m=[1, 1])
+        self.view = dict(view_id='v1', world_corners_xy_m=[
+            [0, 0], [10, 0], [10, 10], [0, 10]])
+
+    def test_duplicate_support_counts_once_and_conflict_is_retained(self):
+        memory = EvidenceMemory()
+        for _ in range(2):
+            memory.record(self.candidate, self.view, 'roof', None, 'confirm', 'match')
+        memory.record(self.candidate, self.view, 'roof', None, 'reject', 'mismatch')
+        row = memory.summarize(self.view, [0, 0], 'roof')['entities'][0]
+        self.assertEqual(len(memory.entities[0]['evidence']), 2)
+        self.assertEqual(row['supporting_observation_groups'], 1)
+        self.assertEqual(row['state'], 'conflicting')
+
+    def test_changed_footprint_reactivates_rejected_candidate(self):
+        memory = EvidenceMemory()
+        memory.record(self.candidate, self.view, 'roof', 1, 'reject', 'mismatch')
+        changed = dict(view_id='v2', world_corners_xy_m=[
+            [-10, -10], [10, -10], [10, 10], [-10, 10]])
+        row = memory.summarize(changed, [0, 0], 'roof', phase=1)['entities'][0]
+        self.assertEqual(row['state'], 'reobserve')
+        self.assertEqual(memory.summarize(changed, [0, 0], 'roof', phase=2)['entities'], [])
+
+    def test_association_ablation_keeps_observations_separate(self):
+        memory = EvidenceMemory(associate=False)
+        for name in ('v1', 'v2'):
+            memory.record(self.candidate, dict(self.view, view_id=name),
+                          'roof', None, 'reject', 'mismatch')
+        self.assertEqual(len(memory.entities), 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

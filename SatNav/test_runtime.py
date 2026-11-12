@@ -202,6 +202,32 @@ class RuntimeTests(unittest.TestCase):
             finally:
                 env.close()
 
+    def test_evidence_memory_enabled_in_real_raster_loop(self):
+        source = Path('out/satnav/pilot_20261109/inputs.jsonl')
+        if not source.exists():
+            self.skipTest('Prepare the frozen pilot first')
+        entry = dict(read_jsonl(source)[0], initialization=dict(
+            direction=0., final_target='test object', auxiliary=[]))
+
+        class InspectModel(ScriptedModel):
+            def request(self, context, views):
+                assert 'spatial_evidence' in context
+                if self.cursor == 3:
+                    assert context['spatial_evidence']['entities'][0]['state'] == 'supported'
+                return super().request(context, views)
+
+        with tempfile.TemporaryDirectory() as directory:
+            env = Environment(entry['environment'], Path(directory) / 'views')
+            try:
+                agent = Agent(entry, env, InspectModel(), SAM3(), directory,
+                              evidence_memory='full')
+                self.assertEqual(agent.run()['termination'], 'confirmed_final')
+                saved = json.loads((Path(directory) / 'spatial_evidence.json').read_text())
+                self.assertEqual(len(saved), 1)
+                self.assertEqual(saved[0]['evidence'][0]['verdict'], 'confirm')
+            finally:
+                env.close()
+
 
 if __name__ == '__main__':
     unittest.main()

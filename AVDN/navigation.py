@@ -10,7 +10,15 @@ from .agent.io import save_json, load_json, digest
 from .config import MAX_ROUNDS, MAX_TOOLS_PER_ROUND
 
 class Agent:
-    def __init__(self, episode, environment, model, sam3, output, max_rounds=MAX_ROUNDS, max_tools=MAX_TOOLS_PER_ROUND, grounders=None, observation_grounder=None, observation_query_mode="full"):
+    def __init__(self, episode, environment, model, sam3, output, max_rounds=MAX_ROUNDS, max_tools=MAX_TOOLS_PER_ROUND, grounders=None, observation_grounder=None, observation_query_mode="full", evidence_memory='off'):
+        if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative'):
+            raise ValueError('Unknown evidence memory variant')
+        self.evidence_memory = None
+        if evidence_memory != 'off':
+            from .tools.evidence_memory import EvidenceMemory
+            self.evidence_memory = EvidenceMemory(
+                associate=evidence_memory != 'no_association',
+                conditional_negative=evidence_memory != 'no_conditional_negative')
         self.episode=public_episode(episode)
         self.env,self.model,self.sam=environment,model,sam3
         self.output=Path(output);self.output.mkdir(parents=True,exist_ok=True)
@@ -59,7 +67,12 @@ class Agent:
     def ask(self, mode, views, tools, candidate=None, feedback=None):
         feedback=list(feedback or [])
         for attempt in range(3):
-            record=self.model.request(self.context(mode,feedback,tools,candidate),views)
+            context=self.context(mode,feedback,tools,candidate)
+            if self.evidence_memory is not None:
+                context['spatial_evidence'] = self.evidence_memory.summarize(
+                    views[0], self.position, self.observation_target(),
+                    phase=getattr(self, 'phase', None))
+            record=self.model.request(context,views)
             self.allowed.update(self.model.successful_views)
             self.event('model_response',request_index=self.model.cursor-1,status=record['status'],
                        view_ids=[v['view_id'] for v in views])
@@ -122,6 +135,7 @@ class Agent:
             answer=self.ask('review',[main,detail],0,candidate=review_candidate,feedback=feedback)
             self.remember(answer)
             if answer['verdict']!='confirm':
+                self.record_evidence(candidate, main, answer, proposal['target'])
                 self.memory['candidates'].append(dict(candidate,target=proposal['target'],
                     status=answer['verdict'],reason=answer['reason']))
                 self.event('review_result',answer=answer,candidate=candidate)
@@ -132,6 +146,7 @@ class Agent:
             except ValueError as exc:
                 feedback.append(dict(error=str(exc)));self.event('invalid_review',error=str(exc))
                 continue
+            self.record_evidence(refined, main, answer, proposal['target'])
             self.event('review_result',answer=answer,candidate=candidate,refined=refined)
             if proposal['target']=='auxiliary':
                 self.auxiliary_confirmed(refined,answer['reason'])
@@ -139,6 +154,14 @@ class Agent:
                 self.final_confirmed(refined,answer['reason'],view)
             return
         raise Halt('invalid_review_limit')
+
+    def record_evidence(self, candidate, main, answer, target_role):
+        if self.evidence_memory is None or target_role != 'final':
+            return
+        self.evidence_memory.record(candidate, main, self.observation_target(),
+                                    getattr(self, 'phase', None),
+                                    answer['verdict'], answer['reason'])
+        save_json(self.output / 'spatial_evidence.json', self.evidence_memory.serialize())
 
     def ground(self, view, name, query, tool_index):
         grounder=self.grounders.get(name)
