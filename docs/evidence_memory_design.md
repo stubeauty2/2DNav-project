@@ -207,3 +207,11 @@ visual_independent 保持决策端的候选证据、替代关系和地图标注�
 SatNav independent_no_write 在第三条轨迹 Berlin-3-95 中连续三次收到 HTTP 403，批次已退出。前两条正常完成，第三条保留 interface_error 结果及请求日志，其余十七条尚未执行。这一不完整批次不进入成功率比较。
 
 随后使用最小文本请求独立检查 qwen3.7-plus 和 qwen3.8-max，两者均返回 AccessDenied.Unpurchased，服务提示当前凭据无模型使用资格。已请求用户恢复模型访问。原始失败结果和 transport_failure.json 均已保留。恢复后需先核验服务权限，再以保留成功请求前缀的方式恢复失败轨迹，记录这次服务中断；更换模型则需要新的配对基线。当前无导航实验仍在运行。
+
+## 后续统一采用 Qwen3.7-Flash
+
+用户恢复服务权限后明确指定后续全部采用 qwen3.7-flash。已将导航决策与复核统一使用所选模型，并更新 AVDN/SatNav 的相关默认入口。qwen3.7-flash 最小接口检查返回 HTTP 200，回归测试确认 decision 和 review 两种请求都发送该模型。旧结果使用 qwen3.7-plus 决策及 qwen3.8-max 复核，保留为历史开发记录。
+
+新实验位于 avdn_qwen37flash_development20 和 satnav_qwen37flash_development20，沿用相同二十条开发输入。AVDN 顺序运行 off/visual_evidence，SatNav 顺序运行 off/visual_independent。这两个模块配置依据先前开发结果选择，属于开发比较，独立验证仍待完成。所有新请求均使用 Flash，基线与模块组同时重跑。配对报告增加复核模型一致性检查。
+
+预算预留新增 Flash 的北京地区最高价格档上界，输入每百万 1.2 元、输出每百万 4.8 元，较短输入也按此保守上界记账。该账本不能视为实际账单，模型 token 用量继续单列。价格于 2026-11-12 核对。[官方模型价格](https://help.aliyun.cn/zh/model-studio/qwen3-7-flash)
