@@ -21,10 +21,11 @@ def prepare(destination, count=20, seed=20261114):
     if count <= 0 or count % 2:
         raise ValueError('Use a positive even count for balanced SatNav splits')
     excluded = set()
-    for path in Path('out/evidence_memory_development').glob('*/sample_manifest.json'):
-        manifest = json.loads(path.read_text(encoding='utf-8'))
-        excluded.update(manifest['episode_ids'])
-        excluded.update(manifest.get('excluded', []))
+    for prior_root in ('out/evidence_memory_development', 'out/evidence_memory_holdout'):
+        for path in Path(prior_root).rglob('sample_manifest.json'):
+            manifest = json.loads(path.read_text(encoding='utf-8'))
+            excluded.update(manifest['episode_ids'])
+            excluded.update(manifest.get('excluded', []))
     avdn_source = Path('out/18_avdn_full/20261030_cbd2df0')
     avdn_public = [json.loads(path.read_text(encoding='utf-8'))
                    for path in sorted((avdn_source / 'episodes').glob('*/public_episode.json'))]
