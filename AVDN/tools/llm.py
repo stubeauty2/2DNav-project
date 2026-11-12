@@ -40,7 +40,8 @@ def safe_view(view):
 class Model:
     def __init__(self, directory, budget, model, key, max_requests=MAX_REQUESTS, url=DEFAULT_URL,
                  enable_thinking=ENABLE_THINKING, thinking_budget=1024,
-                 decision_prompt=None, review_prompt=None, request_timeout=90, connect_timeout=20):
+                 decision_prompt=None, review_prompt=None, request_timeout=90, connect_timeout=20,
+                 prefix_directory=None):
         self.directory=Path(directory)
         self.directory.mkdir(parents=True,exist_ok=True)
         self.budget,self.model,self.key,self.url=budget,model,key,url
@@ -55,6 +56,9 @@ class Model:
         self.successful_views=set()
         self.decision_prompt=SYSTEM if decision_prompt is None else decision_prompt
         self.review_prompt=REVIEW_SYSTEM if review_prompt is None else review_prompt
+        self.prefix_directory = Path(prefix_directory) if prefix_directory else None
+        self.prefix_active = (self.prefix_directory is not None
+                              and not (self.directory / 'prefix_divergence.json').exists())
 
     def request(self, context, views):
         if self.cursor>=self.max_requests:
@@ -82,6 +86,31 @@ class Model:
             if record['status']=='ok':
                 self.successful_views.update(v['view_id'] for v in views)
             return record
+        if self.prefix_active:
+            source_path = self.prefix_directory / path.name
+            source = load_json(source_path) if source_path.exists() else {}
+            same = (source.get('status') == 'ok' and source.get('model') == request_model
+                    and source.get('system_prompt') == system
+                    and digest(source.get('context')) == digest(safe)
+                    and source.get('enable_thinking') == self.enable_thinking
+                    and source.get('thinking_budget') == self.thinking_budget
+                    and source.get('max_tokens') == MAX_OUTPUT_TOKENS
+                    and source.get('temperature') == 0
+                    and source.get('response_format') == {'type': 'json_object'}
+                    and [a['sha256'] for a in source.get('assets', [])] == [a['sha256'] for a in assets])
+            if same:
+                record = dict(source, signature=signature, context=safe, assets=assets,
+                              prefix_replayed=True, prefix_source=str(source_path.resolve()),
+                              prefix_source_sha256=hashlib.sha256(source_path.read_bytes()).hexdigest(),
+                              reservation=None, reservation_cny=0,
+                              budget_path=str(self.budget.path.resolve()))
+                save_json(path, record)
+                self.successful_views.update(v['view_id'] for v in views)
+                return record
+            self.prefix_active = False
+            save_json(self.directory / 'prefix_divergence.json', dict(
+                request_index=self.cursor-1, source_exists=source_path.exists(),
+                reason='First request whose model input differs from the reference prefix'))
         content=[dict(type='text',text=json.dumps(safe,ensure_ascii=False))]
         for index,view in enumerate(views,1):
             label=dict(image_number=index,view_id=view['view_id'],purpose=view['source'],

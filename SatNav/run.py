@@ -30,7 +30,7 @@ def check_transport_result(result, output):
         raise RuntimeError('API transport failure; batch stopped. See transport_failure.json')
 
 
-def run(root, model='qwen3.8-flash', limit=0, grounder='sam3', prompt_variant='baseline', route_guidance=False, route_guard=False, route_stop_gate=False, semantic_route=False, bounded_exploration=False, partial_route=False, max_rounds=12, max_requests=48, ray_region_stop=False, search_prior=False, evidence_memory="off"):
+def run(root, model='qwen3.8-flash', limit=0, grounder='sam3', prompt_variant='baseline', route_guidance=False, route_guard=False, route_stop_gate=False, semantic_route=False, bounded_exploration=False, partial_route=False, max_rounds=12, max_requests=48, ray_region_stop=False, search_prior=False, evidence_memory="off", prefix_root=None):
     root = Path(root)
     if search_prior and (not partial_route or semantic_route):
         raise ValueError('search_prior requires partial_route and excludes semantic_route')
@@ -85,7 +85,7 @@ def run(root, model='qwen3.8-flash', limit=0, grounder='sam3', prompt_variant='b
         raise ValueError('Selected grounding service is unavailable: ' + grounder)
     # Hash imported base implementation as well as SatNav adaptations.
     files = [p for package in ('AVDN', 'SatNav') for p in Path(package).rglob('*.py')]
-    settings = dict(evidence_memory=evidence_memory, model=model, grounder=grounder, prompt_variant=prompt_variant,
+    settings = dict(prefix_root=str(prefix_root) if prefix_root else None, evidence_memory=evidence_memory, model=model, grounder=grounder, prompt_variant=prompt_variant,
                     route_guidance=route_guidance, route_guard=route_guard, route_stop_gate=route_stop_gate, route_plans_sha256=digest(route_plans), public_sha256=digest(episodes),
                     semantic_route=semantic_route, semantic_plans_sha256=digest(semantic_plans),
                     bounded_exploration=bounded_exploration,
@@ -121,7 +121,8 @@ def run(root, model='qwen3.8-flash', limit=0, grounder='sam3', prompt_variant='b
                 if semantic_plans.get(entry['episode_id'],{}).get('legs') and numeric_route(route_plans.get(entry['episode_id'])) is None:
                     decision_prompt,review_prompt=SEMANTIC_SYSTEM,SEMANTIC_REVIEW_SYSTEM
             client = Model(output / 'requests', budget, model, key, max_requests=max_requests, request_timeout=180, connect_timeout=90,
-                           decision_prompt=decision_prompt,review_prompt=review_prompt)
+                           decision_prompt=decision_prompt,review_prompt=review_prompt,
+                           prefix_directory=Path(prefix_root)/'episodes'/entry['episode_id']/'requests' if prefix_root else None)
             agent_type=Agent
             extras={}
             if partial_route:
