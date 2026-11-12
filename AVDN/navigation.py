@@ -11,10 +11,12 @@ from .config import MAX_ROUNDS, MAX_TOOLS_PER_ROUND
 
 class Agent:
     def __init__(self, episode, environment, model, sam3, output, max_rounds=MAX_ROUNDS, max_tools=MAX_TOOLS_PER_ROUND, grounders=None, observation_grounder=None, observation_query_mode="full", evidence_memory='off'):
-        if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative', 'no_proposals'):
+        if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative', 'no_proposals', 'active'):
             raise ValueError('Unknown evidence memory variant')
         self.evidence_memory = None
-        self.remember_proposals = evidence_memory not in ('off', 'no_proposals')
+        self.active_memory = evidence_memory == 'active'
+        self.unresolved_observations = []
+        self.remember_proposals = evidence_memory not in ('off', 'no_proposals', 'active')
         if evidence_memory != 'off':
             from .tools.evidence_memory import EvidenceMemory
             self.evidence_memory = EvidenceMemory(
@@ -69,7 +71,7 @@ class Agent:
         feedback=list(feedback or [])
         for attempt in range(3):
             context=self.context(mode,feedback,tools,candidate)
-            if self.evidence_memory is not None:
+            if self.evidence_memory is not None and not self.active_memory:
                 evidence = self.evidence_memory.summarize(
                     views[0], self.position, self.observation_target(),
                     phase=getattr(self, 'phase', None))
@@ -142,6 +144,7 @@ class Agent:
                 self.memory['candidates'].append(dict(candidate,target=proposal['target'],
                     status=answer['verdict'],reason=answer['reason']))
                 self.event('review_result',answer=answer,candidate=candidate)
+                self.reobserve_if_stalled(candidate, main, proposal['target'])
                 return
             try:
                 view=self.env.view(answer['view_id'],{main['view_id'],detail['view_id']})
@@ -157,6 +160,31 @@ class Agent:
                 self.final_confirmed(refined,answer['reason'],view)
             return
         raise Halt('invalid_review_limit')
+
+    def reobserve_if_stalled(self, candidate, main, target_role):
+        if not self.active_memory or target_role != 'final':
+            return
+        from .tools.evidence_memory import overlap
+        observation = dict(polygon=candidate['polygon_xy_m'],
+                           footprint=main['world_corners_xy_m'], phase=getattr(self, 'phase', None))
+        previous = self.unresolved_observations[-1] if self.unresolved_observations else None
+        self.unresolved_observations.append(observation)
+        if previous is None or previous['phase'] != observation['phase']:
+            return
+        if overlap(previous['polygon'], observation['polygon']) < 0.5 or overlap(
+                previous['footprint'], observation['footprint']) < 0.8:
+            return
+        delta = np.asarray(candidate['center_xy_m']) - self.position
+        distance = float(np.linalg.norm(delta))
+        step = 0.25 * main['height_m']
+        if distance > step:
+            xy = (np.asarray(self.position) + delta * step / distance).tolist()
+        else:
+            xy, _ = offset(self.position, self.heading, 90., 0.25, main['height_m'])
+        self.event('memory_reobservation', candidate=candidate,
+                   reason='Repeated unresolved entity under overlapping observations', proposed_xy_m=xy)
+        self.move(xy, self.heading, 'explore_memory_reobserve')
+        self.unresolved_observations.clear()
 
     def record_evidence(self, candidate, main, answer, target_role):
         if self.evidence_memory is None or target_role != 'final':

@@ -1,5 +1,6 @@
 """Regression checks for conditional spatial evidence."""
 import unittest
+from unittest.mock import Mock
 
 from AVDN.tools.evidence_memory import EvidenceMemory
 
@@ -51,6 +52,24 @@ class EvidenceTests(unittest.TestCase):
         row = memory.summarize(self.view, [0, 0], 'roof')['entities'][0]
         self.assertEqual(row['state'], 'unverified')
         self.assertEqual(row['supporting_observation_groups'], 0)
+
+    def test_active_memory_moves_only_after_repeated_unresolved_entity(self):
+        from AVDN.navigation import Agent
+        agent = Agent.__new__(Agent)
+        agent.active_memory = True
+        agent.unresolved_observations = []
+        agent.position = [0., 0.]
+        agent.heading = 0.
+        agent.event = Mock()
+        agent.move = Mock()
+        view = dict(self.view, height_m=100.)
+        agent.reobserve_if_stalled(self.candidate, view, 'final')
+        agent.move.assert_not_called()
+        agent.reobserve_if_stalled(self.candidate, view, 'final')
+        xy, heading, source = agent.move.call_args.args
+        self.assertAlmostEqual(sum(v*v for v in xy), 625.)
+        self.assertEqual(source, 'explore_memory_reobserve')
+        self.assertEqual(agent.unresolved_observations, [])
 
 
 if __name__ == '__main__':
