@@ -30,6 +30,7 @@ class VisualMemoryTests(unittest.TestCase):
         class Model:
             def __init__(self):
                 self.cursor = 0
+                self.navigation_cursor = 0
                 self.successful_views = set()
                 self.inputs = []
 
@@ -37,17 +38,22 @@ class VisualMemoryTests(unittest.TestCase):
                 self.inputs.append((copy.deepcopy(context), [hashlib.sha256(
                     Path(view['image_path']).read_bytes()).hexdigest() for view in views]))
                 self.successful_views.update(view['view_id'] for view in views)
+                if context['mode'] == 'instruction_memory':
+                    self.cursor += 1
+                    return dict(status='ok', response=dict(text=json.dumps(dict(
+                        action='instruction_memory', reason='Test source extraction', nodes=[]))))
                 action = dict(action='locate', target='final', view_id=views[0]['view_id'],
                               bbox=[400, 400, 600, 600], reason='Test candidate')
-                if self.cursor == 1:
+                if self.navigation_cursor == 1:
                     action = dict(action='review', verdict='reject', reason='Wrong roof')
-                elif self.cursor == 3:
+                elif self.navigation_cursor == 3:
                     action = dict(action='review', verdict='confirm', view_id=views[0]['view_id'],
                                   bbox=[400, 400, 600, 600], reason='Match')
                 self.cursor += 1
+                self.navigation_cursor += 1
                 return dict(status='ok', response=dict(text=json.dumps(action)))
 
-        for variant in ('off', 'history_evidence'):
+        for variant in ('off', 'history_evidence', 'deferred_instruction', 'history_independent'):
             with tempfile.TemporaryDirectory() as directory:
                 env = Environment(entry['environment'], Path(directory) / 'views')
                 try:
@@ -60,6 +66,12 @@ class VisualMemoryTests(unittest.TestCase):
         self.assertEqual(captured['off'][:2], captured['history_evidence'][:2])
         self.assertIn('visual_memory_contract', captured['history_evidence'][2][0])
         self.assertNotIn('visual_memory_contract', captured['off'][2][0])
+        for variant in ('deferred_instruction', 'history_independent'):
+            self.assertEqual(captured['off'][:2], captured[variant][:2])
+        self.assertEqual(captured['deferred_instruction'][2][0]['mode'], 'instruction_memory')
+        self.assertIn('instruction_constraints', captured['deferred_instruction'][3][0])
+        self.assertIn('visual_memory_contract', captured['history_independent'][2][0])
+        self.assertIn('alternative_candidate_contract', captured['history_independent'][3][0])
 
     def test_disconnected_views_preserve_unobserved_gap(self):
         with tempfile.TemporaryDirectory() as directory:
