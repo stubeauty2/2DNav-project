@@ -251,3 +251,17 @@ instruction_no_temporal 保持相同提取调用、节点、出处及参照系�
 修正批次抽查发现提取器将“the building you're near is your destination”视为对先前“that's the destination”的纠正，尽管原文也可以理解为补充指代。出处和边的时间顺序验证不能保证这种语义推断成立。继续保留该行为用于完整批次及去时间边消融，最终解释需包含这个限制。
 
 配对报告支持指定已完成的外部基线目录，仍检查冻结样本 ID、公开输入哈希和模型一致性，并在报告记录两个版本的绝对来源路径。对应回归验证匹配输入可以比较、不同输入会被拒绝。
+
+修正接口后的 v2 完整结果为 IoU > 0.3 的 5→6/20、IoU > 0.4 的 4→6/20，包含两条格式终止。日志进一步定位到两类可恢复格式问题，一条约束同时输出多个合法类型，以及复核额外证据字段为 null。验证器现保留以竖线分隔的合法类型组合，未知类型仍拒绝；空的可选复核证据字段按空内容归一化，判定和理由保留。回归覆盖这两种实际输出。v3、v4 使用独立输出目录保留修复过程。
+
+avdn_instruction_v4_development20 使用当前共同运行代码重放基线和 history_evidence，并重跑 instruction_graph。off 的 137 个请求与 history_evidence 的 119 个请求全部精确前缀重放。完整约束记忆为 6/20，两个阈值相同，接口失败为零。off 与 history_evidence 均为 IoU > 0.3 的 5/20、IoU > 0.4 的 4/20。因此该开发样本上加入原文约束带来一条和两条净成功提升，原有成功均保留。精确 McNemar p 分别为 1.0 和 0.5，样本证据尚弱。逻辑请求 off/history_evidence/instruction_graph 为 137/119/150，输入 token 为 989935/776908/854216，提取调用已计入。
+
+当前进一步运行 instruction_no_temporal，使用完整版本作为共同前缀。SatNav 同时在 satnav_memory_v4_development20 重放 off、visual_independent，并比较 visual_alternatives 与 visual_independent，以直接检验复核是否读取历史证据状态的影响。替代关系写入在先前 Flash 消融中没有净成功提升，仍需如实报告。
+
+## 当前论文定位与模块图
+
+当前实现围绕带出处的语言约束和按任务、请求角色检索的空间记忆。AVDN 保存原文片段、说话轮次、参照系及时间纠正关系，并在历史出现后提供观测地图。SatNav 为决策提供地图、候选复核状态和替代关系，为复核提供 RGB 地图和当前候选视图。后者仍具有原有近期决策上下文，因此其命名中的 independent 仅指新增空间证据摘要及状态覆盖层的检索方式。
+
+已有 PSC-AVDN 将多尺度观测、历史视觉拼图及语义网格结合；LookasideVLN 已将指令相关地标及方向关系编码到自中心图；Spatiotemporal Memory for Zero-Shot VLN 已联合任务进度、位姿锚定历史和空间几何。这些工作使一般性的“增加地图、历史或方向图”贡献空间有限。当前可检验的研究问题是历史语言约束的来源与时间有效性，以及候选状态在决策、复核两种读取方式中的影响。具体性能与时间边贡献需由配对消融支持。[PSC-AVDN](https://arxiv.org/html/2607.11529v1) [LookasideVLN](https://arxiv.org/html/2604.17190v1) [Spatiotemporal Memory](https://arxiv.org/html/2610.38318v1)
+
+模块图由 tests/make_constraint_memory_figure.py 生成，输出 out/evidence_memory_development/figures/constraint_spatial_memory.png、.svg、.pdf，展示当前已实现的两个适配配置。图中的原文约束提取只接收公开对话。图中的候选替代关系用于 SatNav 适配。图为实验方法图，研究结论以最终配对表及限制为准。
