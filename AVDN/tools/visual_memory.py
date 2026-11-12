@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw
 from .geometry import project, box_points
 
 
-def build_memory_view(views, trajectory, output, view_id, size=768):
+def build_memory_view(views, trajectory, output, view_id, size=768, evidence=()):
     if not views:
         raise ValueError('Visual memory requires observed views')
     corners = np.concatenate([np.asarray(v['world_corners_xy_m']) for v in views])
@@ -43,6 +43,17 @@ def build_memory_view(views, trajectory, output, view_id, size=768):
     if points:
         x, y = points[-1]
         draw.ellipse((x-5, y-5, x+5, y+5), fill='#00ffff')
+    colors = dict(rejected_in_similar_view='#ff6565', reobserve='#ffcc66',
+                  conflicting='#dd88ff', supported='#66dd99', unverified='#dddddd')
+    for entity in evidence:
+        polygon = [tuple(p) for p in project(np.linalg.inv(transform), entity['polygon_xy_m'])]
+        color = colors[entity['state']]
+        draw.line(polygon + [polygon[0]], fill=color, width=3)
+        anchor = tuple(np.mean(polygon, axis=0))
+        label = entity['entity_id'] + ' ' + entity['state']
+        bounds = draw.textbbox(anchor, label)
+        draw.rectangle(bounds, fill='#20252b')
+        draw.text(anchor, label, fill=color)
     path = output / (view_id + '.png')
     image.save(path)
     return dict(view_id=view_id, image_path=str(path.resolve()),

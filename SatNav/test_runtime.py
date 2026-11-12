@@ -242,20 +242,22 @@ class RuntimeTests(unittest.TestCase):
                 assert context['visual_memory_contract']['read_only_view_id'] == views[-1]['view_id']
                 return super().request(context, views)
 
-        with tempfile.TemporaryDirectory() as directory:
-            env = Environment(entry['environment'], Path(directory) / 'views')
-            try:
-                agent = Agent(entry, env, InspectModel(), SAM3(), directory,
-                              evidence_memory='visual')
-                self.assertEqual(agent.run()['termination'], 'confirmed_final')
-                self.assertTrue(agent.memory_view_ids)
-                self.assertFalse(agent.allowed.intersection(agent.memory_view_ids))
-                for ident in agent.memory_view_ids:
-                    self.assertTrue(Path(env.views[ident]['image_path']).exists())
-                    with self.assertRaises(ValueError):
-                        env.view(ident, agent.allowed)
-            finally:
-                env.close()
+        for variant in ('visual', 'visual_evidence'):
+            with tempfile.TemporaryDirectory() as directory:
+                env = Environment(entry['environment'], Path(directory) / 'views')
+                try:
+                    agent = Agent(entry, env, InspectModel(), SAM3(), directory,
+                                  evidence_memory=variant)
+                    self.assertEqual(agent.run()['termination'], 'confirmed_final')
+                    self.assertTrue(agent.memory_view_ids)
+                    self.assertFalse(agent.allowed.intersection(agent.memory_view_ids))
+                    for ident in agent.memory_view_ids:
+                        self.assertTrue(Path(env.views[ident]['image_path']).exists())
+                        with self.assertRaises(ValueError):
+                            env.view(ident, agent.allowed)
+                finally:
+                    env.close()
+
 
 
 if __name__ == '__main__':

@@ -11,15 +11,16 @@ from .config import MAX_ROUNDS, MAX_TOOLS_PER_ROUND
 
 class Agent:
     def __init__(self, episode, environment, model, sam3, output, max_rounds=MAX_ROUNDS, max_tools=MAX_TOOLS_PER_ROUND, grounders=None, observation_grounder=None, observation_query_mode="full", evidence_memory='off'):
-        if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative', 'no_proposals', 'active', 'consensus', 'visual'):
+        if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence'):
             raise ValueError('Unknown evidence memory variant')
         self.evidence_memory = None
         self.active_memory = evidence_memory == 'active'
         self.consensus_memory = evidence_memory == 'consensus'
-        self.visual_memory = evidence_memory == 'visual'
+        self.visual_memory = evidence_memory in ('visual', 'visual_evidence')
+        self.visual_evidence = evidence_memory == 'visual_evidence'
         self.memory_view_ids = set()
         self.unresolved_observations = []
-        self.remember_proposals = evidence_memory not in ('off', 'no_proposals', 'active', 'consensus', 'visual')
+        self.remember_proposals = evidence_memory not in ('off', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence')
         if evidence_memory not in ('off', 'visual'):
             from .tools.evidence_memory import EvidenceMemory
             self.evidence_memory = EvidenceMemory(
@@ -72,13 +73,21 @@ class Agent:
 
     def ask(self, mode, views, tools, candidate=None, feedback=None):
         feedback=list(feedback or [])
+        map_evidence = []
+        if self.visual_evidence:
+            summary = self.evidence_memory.summarize(
+                views[0], self.position, self.observation_target(), phase=getattr(self, 'phase', None))
+            polygons = {e['entity_id']: e['polygon_xy_m'] for e in self.evidence_memory.entities}
+            map_evidence = [dict(row, polygon_xy_m=polygons[row['entity_id']])
+                            for row in summary['entities']]
         if self.visual_memory:
             from .tools.visual_memory import build_memory_view
             observed = {v['view_id']: v for v in self.env.views.values()
                         if v['source'] == 'main' and v['view_id'] in self.allowed}
             observed[views[0]['view_id']] = views[0]
             memory_view = build_memory_view(list(observed.values()), self.trajectory,
-                                            self.output / 'memory_maps', f'memory-{self.model.cursor:03d}')
+                                            self.output / 'memory_maps', f'memory-{self.model.cursor:03d}',
+                                            evidence=map_evidence)
             self.env.views[memory_view['view_id']] = memory_view
             self.memory_view_ids.add(memory_view['view_id'])
             views = list(views) + [memory_view]
@@ -89,7 +98,9 @@ class Agent:
                     read_only_view_id=memory_view['view_id'],
                     current_camera_view_id=views[0]['view_id'],
                     instruction='Use the north-up mosaic to compare observed landmark relationships and executed travel. Gray areas are unknown. Select action coordinates only from supplied camera or tool views.')
-            if self.evidence_memory is not None and not (self.active_memory or self.consensus_memory):
+                if map_evidence:
+                    context['visual_memory_contract']['evidence'] = summary
+            if self.evidence_memory is not None and not (self.active_memory or self.consensus_memory or self.visual_evidence):
                 evidence = self.evidence_memory.summarize(
                     views[0], self.position, self.observation_target(),
                     phase=getattr(self, 'phase', None))
