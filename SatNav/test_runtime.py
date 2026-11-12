@@ -229,6 +229,34 @@ class RuntimeTests(unittest.TestCase):
             finally:
                 env.close()
 
+    def test_visual_memory_is_delivered_but_excluded_from_action_views(self):
+        source = Path('out/satnav/pilot_20261109/inputs.jsonl')
+        if not source.exists():
+            self.skipTest('Prepare the frozen pilot first')
+        entry = dict(read_jsonl(source)[0], initialization=dict(
+            direction=0., final_target='test object', auxiliary=[]))
+
+        class InspectModel(ScriptedModel):
+            def request(self, context, views):
+                assert views[-1]['source'] == 'memory_map'
+                assert context['visual_memory_contract']['read_only_view_id'] == views[-1]['view_id']
+                return super().request(context, views)
+
+        with tempfile.TemporaryDirectory() as directory:
+            env = Environment(entry['environment'], Path(directory) / 'views')
+            try:
+                agent = Agent(entry, env, InspectModel(), SAM3(), directory,
+                              evidence_memory='visual')
+                self.assertEqual(agent.run()['termination'], 'confirmed_final')
+                self.assertTrue(agent.memory_view_ids)
+                self.assertFalse(agent.allowed.intersection(agent.memory_view_ids))
+                for ident in agent.memory_view_ids:
+                    self.assertTrue(Path(env.views[ident]['image_path']).exists())
+                    with self.assertRaises(ValueError):
+                        env.view(ident, agent.allowed)
+            finally:
+                env.close()
+
 
 if __name__ == '__main__':
     unittest.main()

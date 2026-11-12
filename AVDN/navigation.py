@@ -11,14 +11,16 @@ from .config import MAX_ROUNDS, MAX_TOOLS_PER_ROUND
 
 class Agent:
     def __init__(self, episode, environment, model, sam3, output, max_rounds=MAX_ROUNDS, max_tools=MAX_TOOLS_PER_ROUND, grounders=None, observation_grounder=None, observation_query_mode="full", evidence_memory='off'):
-        if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative', 'no_proposals', 'active', 'consensus'):
+        if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative', 'no_proposals', 'active', 'consensus', 'visual'):
             raise ValueError('Unknown evidence memory variant')
         self.evidence_memory = None
         self.active_memory = evidence_memory == 'active'
         self.consensus_memory = evidence_memory == 'consensus'
+        self.visual_memory = evidence_memory == 'visual'
+        self.memory_view_ids = set()
         self.unresolved_observations = []
-        self.remember_proposals = evidence_memory not in ('off', 'no_proposals', 'active', 'consensus')
-        if evidence_memory != 'off':
+        self.remember_proposals = evidence_memory not in ('off', 'no_proposals', 'active', 'consensus', 'visual')
+        if evidence_memory not in ('off', 'visual'):
             from .tools.evidence_memory import EvidenceMemory
             self.evidence_memory = EvidenceMemory(
                 associate=evidence_memory != 'no_association',
@@ -70,8 +72,23 @@ class Agent:
 
     def ask(self, mode, views, tools, candidate=None, feedback=None):
         feedback=list(feedback or [])
+        if self.visual_memory:
+            from .tools.visual_memory import build_memory_view
+            observed = {v['view_id']: v for v in self.env.views.values()
+                        if v['source'] == 'main' and v['view_id'] in self.allowed}
+            observed[views[0]['view_id']] = views[0]
+            memory_view = build_memory_view(list(observed.values()), self.trajectory,
+                                            self.output / 'memory_maps', f'memory-{self.model.cursor:03d}')
+            self.env.views[memory_view['view_id']] = memory_view
+            self.memory_view_ids.add(memory_view['view_id'])
+            views = list(views) + [memory_view]
         for attempt in range(3):
             context=self.context(mode,feedback,tools,candidate)
+            if self.visual_memory:
+                context['visual_memory_contract'] = dict(
+                    read_only_view_id=memory_view['view_id'],
+                    current_camera_view_id=views[0]['view_id'],
+                    instruction='Use the north-up mosaic to compare observed landmark relationships and executed travel. Gray areas are unknown. Select action coordinates only from supplied camera or tool views.')
             if self.evidence_memory is not None and not (self.active_memory or self.consensus_memory):
                 evidence = self.evidence_memory.summarize(
                     views[0], self.position, self.observation_target(),
@@ -79,7 +96,7 @@ class Agent:
                 if evidence['entities']:
                     context['spatial_evidence'] = evidence
             record=self.model.request(context,views)
-            self.allowed.update(self.model.successful_views)
+            self.allowed.update(self.model.successful_views - self.memory_view_ids)
             self.event('model_response',request_index=self.model.cursor-1,status=record['status'],
                        view_ids=[v['view_id'] for v in views])
             if record['status']!='ok':
