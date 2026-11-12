@@ -79,15 +79,16 @@ class InstructionMemoryTests(unittest.TestCase):
                 self.cursor += 1
                 return dict(status='ok', response=dict(text=json.dumps(action)))
 
-        with tempfile.TemporaryDirectory() as directory:
-            env = Environment(entry['environment'], Path(directory) / 'views')
-            try:
-                agent = Agent(entry, env, Model(), SAM3(), directory, evidence_memory='instruction_graph')
-                self.assertEqual(agent.run()['termination'], 'confirmed_final')
-                self.assertEqual(agent.model.cursor, 3)
-                self.assertTrue((Path(directory) / 'instruction_memory.json').exists())
-            finally:
-                env.close()
+        for variant in ('instruction_graph', 'instruction_isolated'):
+            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as directory:
+                env = Environment(entry['environment'], Path(directory) / 'views')
+                try:
+                    agent = Agent(entry, env, Model(), SAM3(), directory, evidence_memory=variant)
+                    self.assertEqual(agent.run()['termination'], 'confirmed_final')
+                    self.assertEqual(agent.model.cursor, 3)
+                    self.assertTrue((Path(directory) / 'instruction_memory.json').exists())
+                finally:
+                    env.close()
 
 
 if __name__ == '__main__':
