@@ -219,3 +219,7 @@ SatNav independent_no_write 在第三条轨迹 Berlin-3-95 中连续三次收到
 Flash 首批实际日志确认所有决策及复核均使用 qwen3.7-flash。SatNav 三条轨迹因 explore/offset 响应附带 view_id 而触发严格字段检查，三次修复后仍返回同样字段。offset 动作只由当前位置、turn_deg 和 step_scale 定义，新增格式归一化只移除非空字符串 view_id，未知 point 等字段仍拒绝。14 项回归及实际栅格循环测试通过。
 
 为统一接口行为，首批两个进程已停止，原请求和结果保留。修正后的配对批次位于 avdn_qwen37flash_v2_development20 与 satnav_qwen37flash_v2_development20。两组均使用相同修正，并从各自首批同名版本回放完全匹配的请求前缀，首次输入分歧后继续在线调用。两个新批次已启动。首批部分结果不用于完整配对成功率比较。
+
+Flash v2 的 AVDN 配对已完成。IoU > 0.3 时 off/visual_evidence 为 5/20 与 3/20，新增零条、丢失两条；IoU > 0.4 时为 4/20 与 3/20，新增一条、丢失两条。逻辑请求数 155 与 148，接口终止各一条。先前混合模型下的视觉地图开发增益未在该 Flash 配对中复现。
+
+SatNav v2 日志出现另一种格式错误，复核输出把 contradiction、unobservable 等证据写在独立字符串字段中，而协议要求写入 reason。已增加保留文本内容的归一化，将这些已知证据字段合并到 reason；非文本值仍拒绝，带 point 与 offset 的歧义动作继续拒绝。五项模型选择、格式与替代候选测试通过。当前运行的 SatNav v2 已在启动时加载旧验证逻辑，其结果仍按原版记录；后续需用新目录和同版本基线检验该格式兼容修正。
