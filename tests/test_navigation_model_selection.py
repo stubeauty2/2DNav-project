@@ -17,6 +17,9 @@ class ModelSelectionTests(unittest.TestCase):
         self.assertEqual(set(result), {'action', 'verdict', 'reason'})
         self.assertIn('Roof is rectangular', result['reason'])
         self.assertIn('Wall color', result['reason'])
+        empty = validate_action(dict(action='review', verdict='reject', reason='Wrong candidate',
+                                     unobservable=None), review=True)
+        self.assertEqual(empty, dict(action='review', verdict='reject', reason='Wrong candidate'))
         with self.assertRaises(ValueError):
             validate_action(dict(action, unobservable={'bbox': [1, 2, 3, 4]}), review=True)
 
