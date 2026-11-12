@@ -10,6 +10,16 @@ from AVDN.tools.llm import AgentBudget, Model
 
 
 class ModelSelectionTests(unittest.TestCase):
+    def test_review_evidence_text_is_preserved_in_reason(self):
+        action = dict(action='review', verdict='reject', reason='Wrong candidate',
+                      contradiction='Roof is rectangular', unobservable='Wall color')
+        result = validate_action(action, review=True)
+        self.assertEqual(set(result), {'action', 'verdict', 'reason'})
+        self.assertIn('Roof is rectangular', result['reason'])
+        self.assertIn('Wall color', result['reason'])
+        with self.assertRaises(ValueError):
+            validate_action(dict(action, unobservable={'bbox': [1, 2, 3, 4]}), review=True)
+
     def test_offset_view_label_is_redundant_but_unknown_fields_remain_errors(self):
         action = dict(action='explore', mode='offset', turn_deg=-15, step_scale=.8, reason='Move')
         self.assertEqual(validate_action(dict(action, view_id='r00-main')), action)

@@ -17,6 +17,14 @@ def number(value):
     return value
 
 def validate_action(a, review=False, alternatives=False):
+    if review and isinstance(a.get('reason'), str):
+        evidence_fields = [key for key in ('support', 'contradiction', 'unobservable', 'unresolved_alternatives')
+                           if key in a]
+        if evidence_fields:
+            if any(not isinstance(a[key], str) for key in evidence_fields):
+                raise ValueError('Review evidence fields must be text')
+            reason = a['reason'] + '\n' + '\n'.join(key + ': ' + a[key] for key in evidence_fields)
+            a = dict({key: value for key, value in a.items() if key not in evidence_fields}, reason=reason)
     if not review and a.get('action') == 'explore' and a.get('mode') == 'offset' and 'view_id' in a:
         # Offset movement is defined by the current pose, turn and scale only.
         # Some models also label the displayed view without changing the action.
