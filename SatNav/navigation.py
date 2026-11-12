@@ -115,8 +115,11 @@ class Agent(BaseAgent):
                     reason='Visual match is provisional: language stopping area is outside current view. Reobserve after approaching.'))
                 distance = math.dist(self.position, endpoint)
                 step = min(.7*self.env.spec['main_height_m'], distance)
-                heading = bearing(self.position, endpoint, self.heading)
-                xy = [self.position[i]+(endpoint[i]-self.position[i])*step/distance for i in (0,1)]
+                heading = bearing(self.position, endpoint, self.language_route['final_heading_deg'])
+                # A proposal can come from an old view after arrival at the route endpoint.
+                # Refresh the observation there before accepting a stopping decision.
+                xy = ([self.position[i]+(endpoint[i]-self.position[i])*step/distance for i in (0,1)]
+                      if distance else list(self.position))
                 self.event('stop_deferred_for_route', provisional=provisional,
                            endpoint_xy_m=endpoint, next_xy_m=xy,
                            reason='Require fresh visual confirmation near language stopping area')

@@ -30,6 +30,35 @@ class ScriptedModel:
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_old_view_at_route_endpoint_requests_reobservation(self):
+        from unittest.mock import patch
+        source = Path('out/satnav/pilot_20261109/inputs.jsonl')
+        if not source.exists():
+            self.skipTest('Prepare pilot first')
+        entry = dict(read_jsonl(source)[0], initialization=dict(
+            direction=0., final_target='test', auxiliary=[]))
+        with tempfile.TemporaryDirectory() as directory:
+            env = Environment(entry['environment'], Path(directory) / 'views')
+            try:
+                agent = Agent(entry, env, ScriptedModel(), SAM3(), directory,
+                              route_diagnostics={'stages': [{'heading_deg': 0., 'distance_m': 150.}]},
+                              route_stop_gate=True)
+                old_view = env.main([0., 0.], 0., 'old-main')
+                candidate = env.locate(old_view, [400, 400, 600, 600])
+                agent.move([0., 150.], 90., 'test_arrival')
+                agent.final = candidate
+                agent.termination = 'confirmed_final'
+                with patch('AVDN.navigation.Agent.review'):
+                    agent.review(dict(target='final'), old_view, candidate)
+                self.assertIsNone(agent.final)
+                self.assertIsNone(agent.termination)
+                self.assertEqual(agent.position, [0., 150.])
+                self.assertEqual(agent.heading, 0.)
+                self.assertEqual(agent.trajectory[-1]['source'], 'language_stop_reobserve')
+                self.assertFalse(any(event['kind'] == 'stop' for event in agent.events))
+            finally:
+                env.close()
+
     def test_partial_route_requires_reobservation_after_known_prefix(self):
         from .ray_navigation import RayAgent
         source=Path('out/satnav/pilot_20261109/inputs.jsonl')
