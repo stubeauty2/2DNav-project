@@ -174,6 +174,14 @@ class Agent:
         if overlap(previous['polygon'], observation['polygon']) < 0.5 or overlap(
                 previous['footprint'], observation['footprint']) < 0.8:
             return
+        xy, heading = self.memory_reobservation_pose(candidate, main)
+        self.event('memory_reobservation', candidate=candidate,
+                   reason='Repeated unresolved entity under overlapping observations',
+                   proposed_xy_m=xy, proposed_heading_deg=heading)
+        self.move(xy, heading, 'explore_memory_reobserve')
+        self.unresolved_observations.clear()
+
+    def memory_reobservation_pose(self, candidate, main):
         delta = np.asarray(candidate['center_xy_m']) - self.position
         distance = float(np.linalg.norm(delta))
         step = 0.25 * main['height_m']
@@ -181,10 +189,7 @@ class Agent:
             xy = (np.asarray(self.position) + delta * step / distance).tolist()
         else:
             xy, _ = offset(self.position, self.heading, 90., 0.25, main['height_m'])
-        self.event('memory_reobservation', candidate=candidate,
-                   reason='Repeated unresolved entity under overlapping observations', proposed_xy_m=xy)
-        self.move(xy, self.heading, 'explore_memory_reobserve')
-        self.unresolved_observations.clear()
+        return xy, self.heading
 
     def record_evidence(self, candidate, main, answer, target_role):
         if self.evidence_memory is None or target_role != 'final':

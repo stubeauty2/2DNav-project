@@ -71,6 +71,16 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(source, 'explore_memory_reobserve')
         self.assertEqual(agent.unresolved_observations, [])
 
+    def test_satnav_reobservation_uses_language_area_and_final_heading(self):
+        from SatNav.navigation import Agent
+        agent = Agent.__new__(Agent)
+        agent.position = [0., 0.]
+        agent.language_route = dict(endpoint_xy_m=[100., 0.], final_heading_deg=180.)
+        xy, heading = agent.memory_reobservation_pose(self.candidate, dict(height_m=100.))
+        self.assertEqual(xy, [25., 0.])
+        self.assertEqual(heading, 180.)
+        self.assertEqual(agent.memory_view_index, 1)
+
 
 if __name__ == '__main__':
     unittest.main()

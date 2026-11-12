@@ -8,6 +8,28 @@ import math
 
 
 class Agent(BaseAgent):
+    def memory_reobservation_pose(self, candidate, main):
+        if self.language_route is None:
+            return super().memory_reobservation_pose(candidate, main)
+        endpoint = self.language_route['endpoint_xy_m']
+        heading = self.language_route['final_heading_deg']
+        index = getattr(self, 'memory_view_index', 0)
+        self.memory_view_index = index + 1
+        # Reobserve around the language stopping area with overlapping footprints.
+        # The first view restores the language-defined terminal orientation.
+        target = list(endpoint)
+        if index > 0:
+            angle = math.radians(heading + 90 * ((index - 1) % 4))
+            radius = 0.2 * main['height_m']
+            target = [endpoint[0] + radius * math.sin(angle),
+                      endpoint[1] + radius * math.cos(angle)]
+        distance = math.dist(self.position, target)
+        maximum = 0.25 * main['height_m']
+        if distance > maximum:
+            target = [self.position[i] + (target[i] - self.position[i]) * maximum / distance
+                      for i in (0, 1)]
+        return target, heading
+
     def __init__(self, *args, route_diagnostics=None, route_guard=False, route_stop_gate=False, bounded_exploration=False, **kwargs):
         self.language_route = numeric_route(route_diagnostics)
         self.route_guard = route_guard
