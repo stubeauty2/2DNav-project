@@ -277,3 +277,15 @@ SatNav v4 重放结束，off/visual_independent 保持 9/20 与 13/20，新增�
 使用 tests/evidence_memory_prepare_holdout.py、种子 20261114，各冻结二十条公开输入，输出 out/evidence_memory_holdout/frozen20_20261114。排除此前 memory 开发清单中的全部样本以及初始六条样本，按 ID 排序后随机抽样，SatNav 保持十条 seen 与十条 unseen。抽样时只读取公开输入和 ID，冻结选择后才复制 evaluator-only 注释。AVDN 使用可用的既有公开初始化，SatNav 使用相同历史批次的公开初始化、语义路线缓存及冻结训练先验。历史项目曾运行这些输入，因此此处“开发外”指对当前记忆模块开发的留出。
 
 两数据集已启动 off 与既定完整版本配对，AVDN 为 instruction_graph，SatNav 为 visual_independent。全部新增调用使用 qwen3.7-flash。初始化缓存由两个版本共享。代码及提示在这次验证期间冻结，当前结果尚待完成。开发集消融和留出结果分别报告。
+
+## 当前实现的论文方法定义
+
+令公开对话为 $U=\{u_j\}$，约束记忆为 $L=\{(q_i,j_i,k_i,f_i,S_i)\}$。$q_i$ 是 $u_{j_i}$ 中的连续原文片段，$k_i$ 是一个或多个约束类型，$f_i$ 表示世界、说话者、对象或未指定参照系，$S_i$ 保存被该节点纠正的较早节点。有效引用满足 $q_i\subset u_{j_i}$，时间边满足 $j_s<j_i$。这些可执行检查约束出处及顺序，类型、参照系和纠正含义由模型推断。当前实现保留全部节点，并据入边标注 retained 或 superseded。
+
+观测地图 $M_t$ 通过相机变换把已交付的 RGB 和有效掩码投影到北向上的画布。候选实体 $e_i$ 保存世界多边形、目标语义、任务阶段及复核来源。候选多边形 IoU 至少 0.5 时关联同目标、同阶段实体。观测范围 IoU 至少 0.8 的支持证据归为一组，负证据仅在相似当前观测条件下呈现为有效拒绝。检索最多六个实体，优先冲突和待复查状态，再按当前位置距离排序。这些阈值是固定实现参数，证据计数的概率校准尚待研究。
+
+AVDN 的新增上下文由 $L$ 及门控空间记忆构成。空间检索开关为 $g_t=\mathbb 1[|O_t|>1\lor |E_t|>0]$，其中 $O_t$ 是已交付主视图与当前视图的集合，$E_t$ 是当前目标的可检索复核证据。两个请求角色均读取语言约束，并在 $g_t=1$ 时读取地图与候选状态。
+
+SatNav 的新增空间上下文按请求角色计算。决策读取 $R_{decision}(M_t,E_t,A_t)$，包括观测地图、实体状态及最近替代关系；复核读取 $R_{review}(M_t)$，配合当前候选相机视图完成判断。复核提出的替代候选经过相机坐标合法性、已观测来源和重复几何检查后写入 $A_t$。原有语言路线、近期决策和停止控制继续构成基础导航上下文。
+
+可复现消融使用命令行 evidence-memory 参数。AVDN 比较 off、history_evidence、instruction_no_temporal、instruction_graph；SatNav 比较 off、visual_alternatives、visual_independent，并保留 independent_no_write 的既有实验。tests/evidence_memory_run.py 统一运行相同固定预算与 Flash 模型，tests/evidence_memory_report.py 核对完整样本、公开输入哈希和模型后生成配对统计。结果文件中的 sources 指向实际评估目录。
