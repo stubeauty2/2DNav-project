@@ -45,6 +45,13 @@ class EvidenceTests(unittest.TestCase):
         row = memory.summarize(calibrated, [0, 0], 'roof')['entities'][0]
         self.assertEqual(row['current_projection']['bbox'], [0., 0., 20., 20.])
 
+    def test_detector_proposal_never_counts_as_confirmation(self):
+        memory = EvidenceMemory()
+        memory.record(self.candidate, self.view, 'roof', None, 'proposed', 'detected roof')
+        row = memory.summarize(self.view, [0, 0], 'roof')['entities'][0]
+        self.assertEqual(row['state'], 'unverified')
+        self.assertEqual(row['supporting_observation_groups'], 0)
+
 
 if __name__ == '__main__':
     unittest.main()

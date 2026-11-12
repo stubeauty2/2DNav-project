@@ -25,7 +25,7 @@ class EvidenceMemory:
 
     def record(self, candidate, view, target, phase, verdict, reason):
         """Record one review, retaining contradictory judgments for auditing."""
-        if verdict not in ('confirm', 'reject', 'uncertain'):
+        if verdict not in ('proposed', 'confirm', 'reject', 'uncertain'):
             raise ValueError('Unsupported evidence verdict')
         polygon = candidate['polygon_xy_m']
         entity = None
@@ -69,7 +69,7 @@ class EvidenceMemory:
             rejected = any(e['verdict'] == 'reject' for e in entity['evidence'])
             state = 'conflicting' if support and relevant_rejections else (
                 'rejected_in_similar_view' if relevant_rejections else (
-                    'reobserve' if rejected else 'supported' if support else 'uncertain'))
+                    'reobserve' if rejected else 'supported' if support else 'unverified'))
             projection = None
             if 'pixel_to_world' in current_view:
                 points = normalized(current_view, entity['polygon_xy_m'])
@@ -85,7 +85,7 @@ class EvidenceMemory:
                              distance_m=dist(position, entity['center_xy_m'])))
         rows.sort(key=lambda row: (row['state'] not in ('conflicting', 'reobserve'), row['distance_m']))
         return dict(entities=rows[:limit],
-                    policy='Match entity projections to the current image. For a rejected_in_similar_view entity, choose a different candidate or obtain a changed viewpoint before proposing it again. Recheck conflicting evidence against RGB. A changed view permits reconsideration but does not confirm identity. Supporting groups are uncalibrated counts.')
+                    policy='Compare candidate projections against all distinguishing attributes and spatial relations in the instruction before selecting one. Unverified detections supply alternatives, with zero confirmation support. For a rejected_in_similar_view entity, choose a different candidate or obtain a changed viewpoint before proposing it again. Recheck conflicting evidence against RGB. A changed view permits reconsideration but does not confirm identity. Supporting groups are uncalibrated counts.')
 
     def serialize(self):
         return deepcopy(self.entities)

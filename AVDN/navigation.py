@@ -11,9 +11,10 @@ from .config import MAX_ROUNDS, MAX_TOOLS_PER_ROUND
 
 class Agent:
     def __init__(self, episode, environment, model, sam3, output, max_rounds=MAX_ROUNDS, max_tools=MAX_TOOLS_PER_ROUND, grounders=None, observation_grounder=None, observation_query_mode="full", evidence_memory='off'):
-        if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative'):
+        if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative', 'no_proposals'):
             raise ValueError('Unknown evidence memory variant')
         self.evidence_memory = None
+        self.remember_proposals = evidence_memory not in ('off', 'no_proposals')
         if evidence_memory != 'off':
             from .tools.evidence_memory import EvidenceMemory
             self.evidence_memory = EvidenceMemory(
@@ -179,8 +180,13 @@ class Agent:
                 try:located=self.env.locate(view,candidate['bbox'])
                 except ValueError as exc:
                     rejected.append(dict(candidate_id=candidate['candidate_id'],error=str(exc)))
-                else:valid.append(dict(candidate,public_geometry=candidate_context(
-                    located['center_xy_m'],self.episode,self.position,self.heading)))
+                else:
+                    valid.append(dict(candidate,public_geometry=candidate_context(
+                        located['center_xy_m'],self.episode,self.position,self.heading)))
+                    if self.remember_proposals:
+                        self.evidence_memory.record(
+                            located, view, self.observation_target(), getattr(self, 'phase', None),
+                            'proposed', 'Detector proposal for query: ' + query)
             result['candidates']=valid;result['rejected_candidates']=rejected
             if valid:
                 overlay=self.env.tool_overlay(view,valid,f'r{self.round:02d}-{name}{tool_index}')
