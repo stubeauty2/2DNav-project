@@ -289,3 +289,5 @@ AVDN 的新增上下文由 $L$ 及门控空间记忆构成。空间检索开关�
 SatNav 的新增空间上下文按请求角色计算。决策读取 $R_{decision}(M_t,E_t,A_t)$，包括观测地图、实体状态及最近替代关系；复核读取 $R_{review}(M_t)$，配合当前候选相机视图完成判断。复核提出的替代候选经过相机坐标合法性、已观测来源和重复几何检查后写入 $A_t$。原有语言路线、近期决策和停止控制继续构成基础导航上下文。
 
 可复现消融使用命令行 evidence-memory 参数。AVDN 比较 off、history_evidence、instruction_no_temporal、instruction_graph；SatNav 比较 off、visual_alternatives、visual_independent，并保留 independent_no_write 的既有实验。tests/evidence_memory_run.py 统一运行相同固定预算与 Flash 模型，tests/evidence_memory_report.py 核对完整样本、公开输入哈希和模型后生成配对统计。结果文件中的 sources 指向实际评估目录。
+
+SatNav v4 的请求角色消融已完成。visual_alternatives 为 12/20，visual_independent 为 13/20，改变复核的空间记忆读取后新增两条成功、丢失一条，精确 McNemar p=1.0。逻辑请求 282→236，输入 token 2334344→1770225，工具调用 166→138，两组接口失败均为零。这是一次开发样本上的小幅成功率提升及调用减少，支持继续检验角色条件读取，统计显著性尚未获得。当前同时重放 v4 independent_no_write，以统一新增接口归一化后的替代关系写入消融。
