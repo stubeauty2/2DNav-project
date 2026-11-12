@@ -13,8 +13,13 @@ def report(root, dataset, variants=('off', 'full')):
     evaluations = {}
     costs = {}
     inputs = {}
+    models = {}
     for variant in variants:
         folder = root / variant / 'avdn' if dataset == 'avdn' else root / variant
+        manifest_path = folder / 'run_manifest.json'
+        if not manifest_path.exists():
+            return dict(complete=False, waiting_for=str(manifest_path))
+        models[variant] = json.loads(manifest_path.read_text(encoding='utf-8'))['model']
         path = folder / 'evaluation.json'
         if not path.exists():
             return dict(complete=False, waiting_for=str(path))
@@ -54,6 +59,8 @@ def report(root, dataset, variants=('off', 'full')):
                         'image_tokens', usage.get('input_tokens_details', {}).get('image_tokens', 0))
     if inputs[variants[0]] != inputs[variants[1]]:
         raise ValueError('Paired public inputs differ')
+    if models[variants[0]] != models[variants[1]]:
+        raise ValueError('Paired review models differ; rerun the baseline with the same model')
     thresholds = (0.3, 0.4) if dataset == 'avdn' else (None,)
     metrics = []
     for threshold in thresholds:
@@ -72,7 +79,7 @@ def report(root, dataset, variants=('off', 'full')):
         metrics.append(dict(iou_threshold=threshold, baseline=sum(p[0] for p in pairs),
                             module=sum(p[1] for p in pairs), gained=gained, lost=lost,
                             exact_mcnemar_p=p, count=len(planned)))
-    result = dict(complete=True, dataset=dataset, variants=variants, metrics=metrics, costs=costs,
+    result = dict(complete=True, dataset=dataset, variants=variants, models=models, metrics=metrics, costs=costs,
                   cost_scope='Logical journaled requests including replay. Token totals cover available usage records; replay incurs no new provider charge.',
                   scope='Previously evaluated development sample; independent validation pending')
     name = 'paired_report.json' if tuple(variants) == ('off', 'full') else '_vs_'.join(variants) + '.json'

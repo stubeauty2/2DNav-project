@@ -12,6 +12,7 @@ def main():
     parser.add_argument('root', type=Path)
     parser.add_argument('--dataset', choices=['avdn', 'satnav'], required=True)
     parser.add_argument('--prefix-root')
+    parser.add_argument('--model', choices=['qwen3.7-plus', 'qwen3.5-plus'], default='qwen3.7-plus')
     parser.add_argument('--variants', nargs='+', default=['off', 'full'])
     args = parser.parse_args()
     if not (os.environ.get('DASHSCOPE_API_KEY') or os.environ.get('API_KEY')):
@@ -23,7 +24,7 @@ def main():
         if args.dataset == 'avdn':
             subprocess.run([sys.executable, '-B', '-m', 'AVDN.navigation', 'run',
                             '--root', str(root), '--budget', str(root / 'budget.json'),
-                            '--model', 'qwen3.8-max', '--observation-grounder', 'sam3',
+                            '--model', args.model, '--observation-grounder', 'sam3',
                             '--evidence-memory', variant] + (['--prefix-root', args.prefix_root] if args.prefix_root else []), check=True)
             import shapely
             if not hasattr(shapely, 'make_valid'):
@@ -34,7 +35,7 @@ def main():
         else:
             from SatNav.run import run
             from SatNav.evaluate import evaluate
-            run(root, model='qwen3.8-max', route_guidance=True, route_stop_gate=True,
+            run(root, model=args.model, route_guidance=True, route_stop_gate=True,
                 partial_route=True, search_prior=True, max_rounds=18,
                 max_requests=72, evidence_memory=variant, prefix_root=args.prefix_root)
             print(evaluate(root), flush=True)
