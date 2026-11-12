@@ -169,3 +169,7 @@ alternatives_no_write 保持相同复核提示和输出协议，关闭替代候�
 AVDN visual_alternatives 完成二十条，两个 IoU 阈值均为 5/20，相对 visual_evidence 的 7/20 丢失两条、无新增成功。逻辑请求数 139→163，输入 token 880,537→1,243,392，接口终止各一条。完整版本修改复核提示，首轮复核即可能发生分歧，因此当前结果同时包含提示和记忆写入影响。相同提示下的 alternatives_no_write 已启动，以完整版本日志为前缀进行回放，检验空间写入贡献。SatNav 完整版本仍在运行。
 
 当前实现的模块图原型已通过目视检查，输出位于 out/evidence_memory_development/figures/grounded_alternatives_prototype.png，并提供同名 SVG 与 PDF。可通过 tests/make_spatial_memory_figure.py 再生。图中标注实验状态及已有数据集控制器，最终论文图应随完成验证的设计更新。
+
+AVDN 关闭空间写入消融已完成，alternatives_no_write 与 visual_alternatives 均为 5/20，成功集合相同，前者请求数为 151、后者为 163。新增空间写入未证明成功率贡献。AVDN 实体级审计记录 11 个被提出的替代实体，其中 8 个后来进入复核；存在已拒绝实体被再次作为替代项提出并反复复核的循环。审计文件为 avdn_development20/alternative_uptake_audit.json，计数采用首次提出后的候选多边形 IoU 至少 0.5 匹配。该审计支持进一步检查关系图中的重复访问与证据有效条件。
+
+SatNav 完整版本已完成，为 9/20，相对 visual_evidence 的 11/20 丢失两条、无新增成功，请求数 237→267，输入 token 1,872,443→2,329,166。关闭空间写入消融已启动并使用完整版本请求日志进行共同前缀回放。当前两个数据集的完整替代候选原型均未达到提升目标。
