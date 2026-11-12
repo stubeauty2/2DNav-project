@@ -21,10 +21,10 @@ def validate_action(a, review=False, alternatives=False):
         evidence_fields = [key for key in ('support', 'contradiction', 'unobservable', 'unresolved_alternatives')
                            if key in a]
         if evidence_fields:
-            if any(a[key] is not None and not isinstance(a[key], str) for key in evidence_fields):
+            if any(a[key] not in (None, []) and not isinstance(a[key], str) for key in evidence_fields):
                 raise ValueError('Review evidence fields must be text')
             reason = '\n'.join([a['reason']] + [key + ': ' + a[key] for key in evidence_fields
-                                               if a[key] is not None])
+                                               if a[key] not in (None, [])])
             a = dict({key: value for key, value in a.items() if key not in evidence_fields}, reason=reason)
     if not review and a.get('action') == 'explore' and a.get('mode') == 'offset' and 'view_id' in a:
         # Offset movement is defined by the current pose, turn and scale only.

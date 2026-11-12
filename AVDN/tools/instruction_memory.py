@@ -39,7 +39,7 @@ def validate_memory(value, turns):
         if index < previous_index:
             raise ValueError('Constraint nodes must follow turn order')
         if not isinstance(node['quote'], str) or not node['quote'].strip() or node['quote'] not in source:
-            raise ValueError('Constraint quote must be an exact source span')
+            raise ValueError(f"Constraint {node['id']} quote {node['quote']!r} must be an exact source span in {node['turn_id']}")
         kinds = node['kind'].split('|') if isinstance(node['kind'], str) else []
         if not kinds or any(kind not in ('target_attribute', 'spatial_relation', 'motion', 'progress')
                             for kind in kinds):
