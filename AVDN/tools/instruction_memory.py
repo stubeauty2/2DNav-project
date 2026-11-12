@@ -1,6 +1,6 @@
 """Source-grounded constraints and temporal corrections from public dialogue."""
 SYSTEM = '''Extract a compact constraint memory from the supplied dialogue.
-Return exactly {"action":"instruction_memory","reason":"brief extraction rationale",
+Return one JSON object with exactly {"action":"instruction_memory","reason":"brief extraction rationale",
 "nodes":[{"id":"c1","turn_id":"t0","quote":"exact contiguous source text",
 "kind":"target_attribute|spatial_relation|motion|progress",
 "frame":"world|speaker|object|none","supersedes":["earlier node ID"]}]}.

@@ -5,10 +5,13 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from AVDN.tools.instruction_memory import validate_memory, retrieve_memory
+from AVDN.tools.instruction_memory import SYSTEM, validate_memory, retrieve_memory
 
 
 class InstructionMemoryTests(unittest.TestCase):
+    def test_prompt_satisfies_json_object_transport_requirement(self):
+        self.assertIn('json', SYSTEM.lower())
+
     def setUp(self):
         self.turns = [dict(turn_id='t0', text='Go north to the red roof.'),
                       dict(turn_id='t1', text='Correction: go south to the same red roof.')]
