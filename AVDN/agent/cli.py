@@ -66,7 +66,7 @@ def main():
         if command=='prepare':p.add_argument('--count',type=int,default=10)
         if command=='run':
             p.add_argument('--prefix-root')
-            p.add_argument('--evidence-memory',choices=['off','full','no_association','no_conditional_negative','no_proposals','active','consensus','visual','visual_evidence','visual_alternatives','alternatives_no_write','visual_independent'],default='off')
+            p.add_argument('--evidence-memory',choices=['off','full','no_association','no_conditional_negative','no_proposals','active','consensus','visual','visual_evidence','visual_alternatives','alternatives_no_write','visual_independent','independent_no_write'],default='off')
             p.add_argument('--limit',type=int,default=0);p.add_argument('--model',default=DEFAULT_MODEL)
             p.add_argument('--budget',required=True);p.add_argument('--thinking-budget',type=int,default=0);p.add_argument('--sam3-url',default=SAM3_URL)
             p.add_argument('--dino-url',default=DINO_URL)

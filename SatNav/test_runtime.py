@@ -240,13 +240,13 @@ class RuntimeTests(unittest.TestCase):
             def request(self, context, views):
                 assert views[-1]['source'] == 'memory_map'
                 assert context['visual_memory_contract']['read_only_view_id'] == views[-1]['view_id']
-                if variant in ('visual_evidence', 'visual_alternatives', 'alternatives_no_write') and self.cursor == 3:
+                if variant in ('visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write') and self.cursor == 3:
                     assert context['visual_memory_contract']['evidence']['entities'][0]['state'] == 'supported'
                 else:
                     assert 'evidence' not in context['visual_memory_contract']
                 return super().request(context, views)
 
-        for variant in ('visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write'):
+        for variant in ('visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write'):
             with tempfile.TemporaryDirectory() as directory:
                 env = Environment(entry['environment'], Path(directory) / 'views')
                 try:
