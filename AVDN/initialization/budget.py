@@ -8,6 +8,10 @@ import uuid
 from pathlib import Path
 
 PRICES = {
+    # Highest Beijing input tier conservatively bounds shorter requests as well.
+    'qwen3.7-flash': {'input': 1.2, 'output': 4.8, 'max_input_tier': 983616,
+                     'checked_on': '2026-11-12',
+                     'url': 'https://help.aliyun.cn/zh/model-studio/qwen3-7-flash'},
     'qwen3.7-plus': {'input': 2.0, 'output': 8.0, 'max_input_tier': 256000,
                       'url': 'https://www.qianwenai.com/models/qwen3.7-plus'},
     'qwen3.8-max': {'input': 12.0, 'output': 36.0, 'max_input_tier': 983000,

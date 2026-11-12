@@ -106,7 +106,7 @@ def aligned_heading(camera_xy, landmark_xy, region):
     return (math.degrees(math.atan2(dx,dy))-region_bearing(region)) % 360
 
 
-def prepare_plans(root, model='qwen3.8-flash', *, allow_qualitative=False):
+def prepare_plans(root, model='qwen3.7-flash', *, allow_qualitative=False):
     root=Path(root)
     key=os.environ.get('DASHSCOPE_API_KEY') or os.environ.get('API_KEY')
     if not key:raise ValueError('Configure API key in environment')

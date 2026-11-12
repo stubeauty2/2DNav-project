@@ -1,6 +1,6 @@
 """Public runtime defaults. Credentials are read only from process environment."""
 import os
-MODEL = 'qwen3.8-flash'
+MODEL = 'qwen3.7-flash'
 ENABLE_THINKING = False
 MAX_ROUNDS = 12
 MAX_TOOLS_PER_ROUND = 2

@@ -3,7 +3,7 @@ import json
 import time
 import requests
 
-DEFAULT_MODEL = 'qwen3.8-flash'
+DEFAULT_MODEL = 'qwen3.7-flash'
 DEFAULT_URL = 'https://maas.qianwenaiapi.com/api/v1/services/aigc/multimodal-generation/generation'
 
 

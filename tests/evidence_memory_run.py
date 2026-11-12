@@ -12,7 +12,7 @@ def main():
     parser.add_argument('root', type=Path)
     parser.add_argument('--dataset', choices=['avdn', 'satnav'], required=True)
     parser.add_argument('--prefix-root')
-    parser.add_argument('--model', choices=['qwen3.7-plus', 'qwen3.5-plus'], default='qwen3.7-plus')
+    parser.add_argument('--model', choices=['qwen3.7-flash'], default='qwen3.7-flash')
     parser.add_argument('--variants', nargs='+', default=['off', 'full'])
     args = parser.parse_args()
     if not (os.environ.get('DASHSCOPE_API_KEY') or os.environ.get('API_KEY')):

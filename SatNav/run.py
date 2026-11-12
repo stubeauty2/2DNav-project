@@ -30,7 +30,7 @@ def check_transport_result(result, output):
         raise RuntimeError('API transport failure; batch stopped. See transport_failure.json')
 
 
-def run(root, model='qwen3.8-flash', limit=0, grounder='sam3', prompt_variant='baseline', route_guidance=False, route_guard=False, route_stop_gate=False, semantic_route=False, bounded_exploration=False, partial_route=False, max_rounds=12, max_requests=48, ray_region_stop=False, search_prior=False, evidence_memory="off", prefix_root=None):
+def run(root, model='qwen3.7-flash', limit=0, grounder='sam3', prompt_variant='baseline', route_guidance=False, route_guard=False, route_stop_gate=False, semantic_route=False, bounded_exploration=False, partial_route=False, max_rounds=12, max_requests=48, ray_region_stop=False, search_prior=False, evidence_memory="off", prefix_root=None):
     root = Path(root)
     if search_prior and (not partial_route or semantic_route):
         raise ValueError('search_prior requires partial_route and excludes semantic_route')

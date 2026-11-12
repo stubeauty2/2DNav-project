@@ -9,7 +9,7 @@ from .prompts import SYSTEM
 from .parser import parse
 
 
-def initialize(root, model='qwen3.8-flash', url=DEFAULT_URL):
+def initialize(root, model='qwen3.7-flash', url=DEFAULT_URL):
     root = Path(root)
     key = os.environ.get('DASHSCOPE_API_KEY') or os.environ.get('API_KEY')
     if not key:
