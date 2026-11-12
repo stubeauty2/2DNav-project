@@ -9,7 +9,8 @@ def report(root, dataset, variants=('off', 'full'), baseline_folder=None):
     if len(variants) != 2 or variants[0] == variants[1]:
         raise ValueError('Choose two distinct variants for a paired comparison')
     root = Path(root)
-    planned = json.loads((root / 'sample_manifest.json').read_text(encoding='utf-8'))['episode_ids']
+    sample = json.loads((root / 'sample_manifest.json').read_text(encoding='utf-8'))
+    planned = sample['episode_ids']
     evaluations = {}
     costs = {}
     inputs = {}
@@ -85,7 +86,7 @@ def report(root, dataset, variants=('off', 'full'), baseline_folder=None):
                             exact_mcnemar_p=p, count=len(planned)))
     result = dict(complete=True, dataset=dataset, variants=variants, models=models, sources=sources, metrics=metrics, costs=costs,
                   cost_scope='Logical journaled requests including replay. Token totals cover available usage records; replay incurs no new provider charge.',
-                  scope='Previously evaluated development sample; independent validation pending')
+                  scope=sample.get('purpose', 'Sample selection scope unspecified'))
     name = 'paired_report.json' if tuple(variants) == ('off', 'full') else '_vs_'.join(variants) + '.json'
     (root / name).write_text(json.dumps(result, indent=2))
     return result
