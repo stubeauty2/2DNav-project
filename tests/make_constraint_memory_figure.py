@@ -37,11 +37,11 @@ def main():
     box(2, 15, 22, 17, 'Observed spatial inputs',
         'Delivered RGB views\nCamera-to-world transforms\nValid observation masks\nExecuted trajectory', '#f1f4f7')
     box(30, 15, 38, 17, 'Observed map and candidate memory',
-        'North-up RGB mosaic + trajectory\nWorld-space candidate polygons\nView-conditioned review evidence\nAlternative relations (SatNav)', '#edf6f0')
+        'North-up RGB mosaic + trajectory\nWorld-space candidate polygons\nView-conditioned review evidence\nHistory-gated spatial retrieval', '#edf6f0')
     box(77, 38, 41, 16, 'AVDN retrieval',
-        'Constraints → decision and review\nSpatial memory after history becomes available\nCamera-space candidate localization\nConfirmed target → final bounding box', '#edf3fc')
+        'Explore / give-up proposal → extract constraints\nRe-decide before executing the proposed action\nLater unresolved rounds → constraint retrieval\nConfirmed target → final bounding box', '#edf3fc')
     box(77, 15, 41, 17, 'SatNav retrieval',
-        'Decision ← map + evidence + alternatives\nReview ← RGB mosaic + current camera proposal\nReview outcomes → spatial memory update\nRoute-conditioned physical STOP controller', '#edf6f0')
+        'History gate → decision map + evidence\nReview ← RGB mosaic + current camera proposal\nLater reviews → temporary alternative proposals\nRoute-conditioned physical STOP controller', '#edf6f0')
     arrow([(24.4, 46), (29.6, 46)])
     arrow([(24.4, 23.5), (29.6, 23.5)])
     arrow([(68.4, 46), (76.6, 46)], '#597aa5')
@@ -50,9 +50,9 @@ def main():
     arrow([(97.5, 37.5), (97.5, 35), (49, 35), (49, 32.5)], '#4d826a')
     ax.text(87, 35.8, 'Review evidence', fontsize=9.2, color='#4d826a', ha='center')
     arrow([(97.5, 14.5), (97.5, 10), (49, 10), (49, 14.5)], '#4d826a')
-    ax.text(73, 7.6, 'Observed evidence and validated alternative hypotheses',
+    ax.text(73, 7.6, 'Observed views, executed trajectory and review evidence',
             ha='center', fontsize=9.2, color='#4d826a')
-    ax.text(2, 3, 'All model calls use Qwen3.7-Flash. Diagram shows the implemented experimental configurations.',
+    ax.text(2, 3, 'AVDN adaptive_instruction / SatNav history_independent. New calls use Qwen3.7-Flash; shared initialization is frozen.',
             fontsize=9.4, color='#596b79')
     fig.subplots_adjust(left=.01, right=.99, bottom=.01, top=.99)
     for extension in ('png', 'svg', 'pdf'):
