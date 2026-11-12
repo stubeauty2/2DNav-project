@@ -17,6 +17,11 @@ def number(value):
     return value
 
 def validate_action(a, review=False, alternatives=False):
+    if review and alternatives and 'alternative_candidates' in a:
+        if 'alternatives' in a:
+            raise ValueError('Use one alternative candidate field')
+        a = dict(a)
+        a['alternatives'] = a.pop('alternative_candidates')
     if review and isinstance(a.get('reason'), str):
         evidence_fields = [key for key in ('support', 'contradiction', 'unobservable', 'unresolved_alternatives')
                            if key in a]

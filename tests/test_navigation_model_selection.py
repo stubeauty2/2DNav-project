@@ -12,6 +12,19 @@ from AVDN.tools.llm import AgentBudget, Model
 
 
 class ModelSelectionTests(unittest.TestCase):
+    def test_alternative_candidate_alias_preserves_proposals(self):
+        proposal = dict(view_id='r01-main', bbox=[100, 100, 200, 200], reason='Other roof')
+        action = dict(action='review', verdict='reject', reason='Wrong roof',
+                      alternative_candidates=[proposal])
+        normalized = validate_action(action, review=True, alternatives=True)
+        self.assertEqual(normalized, dict(action='review', verdict='reject', reason='Wrong roof',
+                                         alternatives=[proposal]))
+        self.assertIn('alternative_candidates', action)
+        with self.assertRaises(ValueError):
+            validate_action(dict(action, alternatives=[]), review=True, alternatives=True)
+        with self.assertRaises(ValueError):
+            validate_action(action, review=True, alternatives=False)
+
     def test_review_transport_filters_candidate_history(self):
         context = dict(mode='review', memory=dict(
             visits=[dict(view_id='r00-main')], candidates=[dict(status='rejected')],
