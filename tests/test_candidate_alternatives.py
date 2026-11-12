@@ -55,22 +55,28 @@ class AlternativeTests(unittest.TestCase):
                     action = dict(action='locate', target='final', view_id=view_id,
                                   bbox=[600, 400, 750, 600], reason='Check alternative')
                 else:
+                    if variant == 'visual_independent':
+                        test.assertNotIn('evidence', context['visual_memory_contract'])
+                        test.assertNotIn('candidate_alternatives', context)
+                    else:
+                        test.assertIn('evidence', context['visual_memory_contract'])
                     action = dict(action='review', verdict='confirm', view_id=view_id,
                                   bbox=[600, 400, 750, 600], reason='Visible match', alternatives=[])
                 self.cursor += 1
                 return dict(status='ok', response=dict(text=json.dumps(action)))
 
-        with tempfile.TemporaryDirectory() as directory:
-            env = Environment(entry['environment'], Path(directory) / 'views')
-            try:
-                agent = Agent(entry, env, Model(), SAM3(), directory, evidence_memory='visual_alternatives')
-                result = agent.run()
-                self.assertEqual(result['termination'], 'confirmed_final')
-                self.assertEqual(result['model_requests'], 4)
-                self.assertEqual(len(agent.alternative_edges), 1)
-                self.assertTrue(any(e['kind'] == 'invalid_alternative' for e in agent.events))
-            finally:
-                env.close()
+        for variant in ('visual_alternatives', 'visual_independent'):
+            with tempfile.TemporaryDirectory() as directory:
+                env = Environment(entry['environment'], Path(directory) / 'views')
+                try:
+                    agent = Agent(entry, env, Model(), SAM3(), directory, evidence_memory=variant)
+                    result = agent.run()
+                    self.assertEqual(result['termination'], 'confirmed_final')
+                    self.assertEqual(result['model_requests'], 4)
+                    self.assertEqual(len(agent.alternative_edges), 1)
+                    self.assertTrue(any(e['kind'] == 'invalid_alternative' for e in agent.events))
+                finally:
+                    env.close()
 
 
 if __name__ == '__main__':
