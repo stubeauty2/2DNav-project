@@ -38,6 +38,14 @@ class InstructionMemoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_memory(value, self.turns)
 
+    def test_multiple_known_kinds_preserve_the_source_constraint(self):
+        value = copy.deepcopy(self.value)
+        value['nodes'][0]['kind'] = 'motion|spatial_relation'
+        self.assertEqual(validate_memory(value, self.turns), value)
+        value['nodes'][0]['kind'] = 'motion|invented'
+        with self.assertRaises(ValueError):
+            validate_memory(value, self.turns)
+
     def test_compilation_and_retrieval_in_navigation_loop(self):
         from AVDN.agent.io import read_jsonl
         from AVDN.navigation import Agent

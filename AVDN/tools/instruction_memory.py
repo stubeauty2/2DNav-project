@@ -40,7 +40,9 @@ def validate_memory(value, turns):
             raise ValueError('Constraint nodes must follow turn order')
         if not isinstance(node['quote'], str) or not node['quote'].strip() or node['quote'] not in source:
             raise ValueError('Constraint quote must be an exact source span')
-        if node['kind'] not in ('target_attribute', 'spatial_relation', 'motion', 'progress'):
+        kinds = node['kind'].split('|') if isinstance(node['kind'], str) else []
+        if not kinds or any(kind not in ('target_attribute', 'spatial_relation', 'motion', 'progress')
+                            for kind in kinds):
             raise ValueError('Unknown constraint kind')
         if node['frame'] not in ('world', 'speaker', 'object', 'none'):
             raise ValueError('Unknown coordinate frame')
