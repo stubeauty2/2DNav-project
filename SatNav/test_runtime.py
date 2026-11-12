@@ -240,6 +240,10 @@ class RuntimeTests(unittest.TestCase):
             def request(self, context, views):
                 assert views[-1]['source'] == 'memory_map'
                 assert context['visual_memory_contract']['read_only_view_id'] == views[-1]['view_id']
+                if variant == 'visual_evidence' and self.cursor == 3:
+                    assert context['visual_memory_contract']['evidence']['entities'][0]['state'] == 'supported'
+                else:
+                    assert 'evidence' not in context['visual_memory_contract']
                 return super().request(context, views)
 
         for variant in ('visual', 'visual_evidence'):
