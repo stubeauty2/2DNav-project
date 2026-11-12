@@ -17,6 +17,12 @@ def number(value):
     return value
 
 def validate_action(a, review=False, alternatives=False):
+    if not review and a.get('action') == 'explore' and a.get('mode') == 'offset' and 'view_id' in a:
+        # Offset movement is defined by the current pose, turn and scale only.
+        # Some models also label the displayed view without changing the action.
+        if not isinstance(a['view_id'], str) or not a['view_id'].strip():
+            raise ValueError('view_id must be a nonempty string')
+        a = {key: value for key, value in a.items() if key != 'view_id'}
     if review and alternatives and 'alternatives' in a:
         proposals = a['alternatives']
         if not isinstance(proposals, list) or len(proposals) > 2:

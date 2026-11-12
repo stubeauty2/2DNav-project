@@ -11,7 +11,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
     parser.add_argument('--dataset', choices=['avdn', 'satnav'], required=True)
-    parser.add_argument('--prefix-root')
+    replay = parser.add_mutually_exclusive_group()
+    replay.add_argument('--prefix-root')
+    replay.add_argument('--replay-root', type=Path, help='Reference experiment containing matching variant folders')
     parser.add_argument('--model', choices=['qwen3.7-flash'], default='qwen3.7-flash')
     parser.add_argument('--variants', nargs='+', default=['off', 'full'])
     args = parser.parse_args()
@@ -21,11 +23,14 @@ def main():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     for variant in args.variants:
         root = args.root / variant
+        prefix_root = args.prefix_root
+        if args.replay_root:
+            prefix_root = str(args.replay_root / variant / ('avdn' if args.dataset == 'avdn' else ''))
         if args.dataset == 'avdn':
             subprocess.run([sys.executable, '-B', '-m', 'AVDN.navigation', 'run',
                             '--root', str(root), '--budget', str(root / 'budget.json'),
                             '--model', args.model, '--observation-grounder', 'sam3',
-                            '--evidence-memory', variant] + (['--prefix-root', args.prefix_root] if args.prefix_root else []), check=True)
+                            '--evidence-memory', variant] + (['--prefix-root', prefix_root] if prefix_root else []), check=True)
             import shapely
             if not hasattr(shapely, 'make_valid'):
                 from shapely.validation import make_valid
@@ -37,7 +42,7 @@ def main():
             from SatNav.evaluate import evaluate
             run(root, model=args.model, route_guidance=True, route_stop_gate=True,
                 partial_route=True, search_prior=True, max_rounds=18,
-                max_requests=72, evidence_memory=variant, prefix_root=args.prefix_root)
+                max_requests=72, evidence_memory=variant, prefix_root=prefix_root)
             print(evaluate(root), flush=True)
 
 

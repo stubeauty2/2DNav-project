@@ -5,10 +5,17 @@ from pathlib import Path
 from unittest.mock import patch
 
 from AVDN.agent.io import save_json
+from AVDN.agent.contracts import validate_action
 from AVDN.tools.llm import AgentBudget, Model
 
 
 class ModelSelectionTests(unittest.TestCase):
+    def test_offset_view_label_is_redundant_but_unknown_fields_remain_errors(self):
+        action = dict(action='explore', mode='offset', turn_deg=-15, step_scale=.8, reason='Move')
+        self.assertEqual(validate_action(dict(action, view_id='r00-main')), action)
+        with self.assertRaises(ValueError):
+            validate_action(dict(action, view_id='r00-main', point=[500, 500]))
+
     def test_flash_is_used_for_decision_and_review(self):
         response = dict(status=200, text='{}', usage=dict(input_tokens=10, output_tokens=2))
         with tempfile.TemporaryDirectory() as directory:
