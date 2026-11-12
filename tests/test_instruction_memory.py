@@ -9,6 +9,48 @@ from AVDN.tools.instruction_memory import SYSTEM, validate_memory, retrieve_memo
 
 
 class InstructionMemoryTests(unittest.TestCase):
+    def test_action_trigger_extracts_memory_before_executing_first_move(self):
+        from AVDN.agent.io import read_jsonl
+        from AVDN.navigation import Agent
+        from AVDN.tools.sam3 import SAM3
+        from SatNav.environment import Environment
+        source = Path('out/satnav/pilot_20261109/inputs.jsonl')
+        if not source.exists():
+            self.skipTest('Frozen raster fixture required')
+        entry = dict(read_jsonl(source)[0], initialization=dict(direction=0., final_target='test', auxiliary=[]))
+
+        class Model:
+            def __init__(self):
+                self.cursor = 0
+                self.successful_views = set()
+                self.modes = []
+
+            def request(self, context, views):
+                self.modes.append(context['mode'])
+                self.successful_views.update(view['view_id'] for view in views)
+                if self.cursor == 0:
+                    action = dict(action='explore', mode='offset', turn_deg=90, step_scale=1, reason='Search')
+                elif context['mode'] == 'instruction_memory':
+                    action = dict(action='instruction_memory', reason='Test extraction', nodes=[])
+                else:
+                    action = dict(view_id=views[0]['view_id'], bbox=[400, 400, 600, 600], reason='Test')
+                    action.update(dict(action='locate', target='final') if context['mode'] == 'decision'
+                                  else dict(action='review', verdict='confirm'))
+                self.cursor += 1
+                return dict(status='ok', response=dict(text=json.dumps(action)))
+
+        with tempfile.TemporaryDirectory() as directory:
+            env = Environment(entry['environment'], Path(directory) / 'views')
+            try:
+                model = Model()
+                agent = Agent(entry, env, model, SAM3(), directory, evidence_memory='adaptive_instruction')
+                self.assertEqual(agent.run()['termination'], 'confirmed_final')
+                self.assertEqual(model.modes, ['decision', 'instruction_memory', 'decision', 'review'])
+                self.assertEqual(len(agent.trajectory), 1)
+                self.assertFalse(any(action['action'] == 'explore' for action in agent.memory['recent_decisions']))
+            finally:
+                env.close()
+
     def test_prompt_satisfies_json_object_transport_requirement(self):
         self.assertIn('json', SYSTEM.lower())
 

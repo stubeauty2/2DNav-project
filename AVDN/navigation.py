@@ -11,9 +11,11 @@ from .config import MAX_ROUNDS, MAX_TOOLS_PER_ROUND
 
 class Agent:
     def __init__(self, episode, environment, model, sam3, output, max_rounds=MAX_ROUNDS, max_tools=MAX_TOOLS_PER_ROUND, grounders=None, observation_grounder=None, observation_query_mode="full", evidence_memory='off'):
-        self.deferred_instruction = evidence_memory == 'deferred_instruction'
+        self.adaptive_instruction = evidence_memory == 'adaptive_instruction'
+        self.deferred_instruction = evidence_memory == 'deferred_instruction' or self.adaptive_instruction
         self.history_independent = evidence_memory == 'history_independent'
         evidence_memory = {'deferred_instruction': 'instruction_graph',
+                           'adaptive_instruction': 'instruction_graph',
                            'history_independent': 'independent_no_write'}.get(evidence_memory, evidence_memory)
         if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence', 'instruction_graph', 'instruction_no_temporal', 'instruction_isolated'):
             raise ValueError('Unknown evidence memory variant')
@@ -389,6 +391,11 @@ class Agent:
                             self.observation_cache[observation_key]=(result,overlay)
                 while True:
                     action=self.ask('decision',views,tools,feedback=feedback)
+                    if (self.adaptive_instruction and self.instruction_memory is None
+                            and action['action'] in ('explore', 'give_up')):
+                        self.event('instruction_memory_trigger', proposed_action=action)
+                        self.initialize_instruction_memory()
+                        continue
                     self.remember(action);self.event('decision',action=action)
                     try:
                         if action['action']=='give_up':
