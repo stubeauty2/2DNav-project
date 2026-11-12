@@ -327,3 +327,11 @@ AVDN deferred_instruction 已完成，与 off 在两个成功阈值下的集合�
 SatNav history_independent 在第十二条轨迹触发旧视图重观测除零。当前已到达语言终点，但目标候选来自终点范围外的历史视图，停止控制计算 step/distance 时 distance 为零。修正后在同一位置按路线终点朝向重观测，并清除暂定最终目标，后续继续正常视觉确认。新增针对该控制路径的回归，SatNav 十一项运行测试通过。原失败日志保留，satnav_deferred_v2_development20 在共同修正下重放 off 及恢复模块组。
 
 AVDN 新 adaptive_instruction 在模型提出 explore 或 give_up 时先提取语言约束，再在原位置重新决策。该提议保存在触发事件中，实际执行和近期决策记录从重新决策之后开始。第一轮直接确认目标的流程沿用原路径，第一轮拒绝候选后仍在下一轮前提取约束。实际栅格测试验证了 decision→instruction_memory→decision→review 顺序以及原提议移动尚未执行，六项指令记忆测试通过。avdn_adaptive_development20 已启动，以 off 为共同请求前缀。该版本用于检验在执行首次探索前检索是否比跨步后检索有效。
+
+上述两组开发实验均已完成。AVDN adaptive_instruction 在 IoU > 0.3 下为 6/20，off 为 5/20，在 IoU > 0.4 下为 5/20，off 为 4/20，两个阈值均新增一条、丢失零条。请求数 137→126，输入 token 989935→800964，全样本平均 IoU 0.172066→0.202907。SatNav history_independent 为 12/20，off 为 9/20，新增五条、丢失两条，请求数 247→218，输入 token 1446800→1540049，平均终点距离 69.64718m→33.12701m。两组接口失败均为零。这些开发样本已用于多轮策略选择，增益仍需要新增固定样本验证。
+
+## 扩大固定验证样本
+
+用户于 2026-11-13 同意适当增加样本数量。新增实验位于 out/evidence_memory_holdout/frozen40_20261115，20261115 是抽样随机种子，实际冻结日期为 2026-11-13。每个数据集固定四十条，SatNav 的 val_seen 与 val_unseen 各二十条。抽样排除了此前 memory 开发和二十条验证中的全部样本，使用公开 episode ID 抽样后才复制评估标注。
+
+本轮预先固定 AVDN off/adaptive_instruction 和 SatNav off/history_independent，所有新增模型请求统一使用 qwen3.7-flash。每个数据集的两组共享历史初始化输入、相同调用预算、工具与评估规则。历史初始化及 SatNav 语义路线缓存沿用已有项目产物。分别报告全部四十条的成功率、配对新增与丢失、连续指标和调用成本。先前开发与验证结果继续保留。当前四组运行尚未全部完成。
