@@ -23,7 +23,10 @@ def report(root, dataset, variants=('off', 'full')):
         evaluations[variant] = {row['episode_id']: row for row in rows}
         if set(evaluations[variant]) != set(planned):
             raise ValueError('Evaluated episodes differ from the frozen sample')
-        costs[variant] = dict(requests=0, rounds=0, tool_calls=0, interface_failures=0)
+        costs[variant] = dict(requests=0, rounds=0, tool_calls=0, interface_failures=0,
+                              image_inputs=0, memory_image_inputs=0, replayed_requests=0,
+                              input_tokens=0, output_tokens=0, image_tokens=0,
+                              usage_records=0)
         inputs[variant] = {}
         for episode in planned:
             result = folder / 'episodes' / episode / 'result.json'
@@ -35,6 +38,20 @@ def report(root, dataset, variants=('off', 'full')):
             costs[variant]['rounds'] += data['rounds']
             costs[variant]['tool_calls'] += len(data['tool_calls'])
             costs[variant]['interface_failures'] += data['termination'] == 'interface_error'
+            for request_path in sorted((result.parent / 'requests').glob('*.json')):
+                request = json.loads(request_path.read_text(encoding='utf-8'))
+                assets = request.get('assets', [])
+                costs[variant]['image_inputs'] += len(assets)
+                costs[variant]['memory_image_inputs'] += sum(
+                    asset.get('view_id', '').startswith('memory-') for asset in assets)
+                costs[variant]['replayed_requests'] += bool(request.get('prefix_replayed'))
+                usage = request.get('response', {}).get('usage')
+                if isinstance(usage, dict):
+                    costs[variant]['usage_records'] += 1
+                    costs[variant]['input_tokens'] += usage.get('input_tokens', 0)
+                    costs[variant]['output_tokens'] += usage.get('output_tokens', 0)
+                    costs[variant]['image_tokens'] += usage.get(
+                        'image_tokens', usage.get('input_tokens_details', {}).get('image_tokens', 0))
     if inputs[variants[0]] != inputs[variants[1]]:
         raise ValueError('Paired public inputs differ')
     thresholds = (0.3, 0.4) if dataset == 'avdn' else (None,)
@@ -56,6 +73,7 @@ def report(root, dataset, variants=('off', 'full')):
                             module=sum(p[1] for p in pairs), gained=gained, lost=lost,
                             exact_mcnemar_p=p, count=len(planned)))
     result = dict(complete=True, dataset=dataset, variants=variants, metrics=metrics, costs=costs,
+                  cost_scope='Logical journaled requests including replay. Token totals cover available usage records; replay incurs no new provider charge.',
                   scope='Previously evaluated development sample; independent validation pending')
     name = 'paired_report.json' if tuple(variants) == ('off', 'full') else '_vs_'.join(variants) + '.json'
     (root / name).write_text(json.dumps(result, indent=2))
