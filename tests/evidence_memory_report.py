@@ -9,7 +9,7 @@ def report(root, dataset, variants=('off', 'full')):
     if len(variants) != 2 or variants[0] == variants[1]:
         raise ValueError('Choose two distinct variants for a paired comparison')
     root = Path(root)
-    planned = json.loads((root / 'sample_manifest.json').read_text())['episode_ids']
+    planned = json.loads((root / 'sample_manifest.json').read_text(encoding='utf-8'))['episode_ids']
     evaluations = {}
     costs = {}
     inputs = {}
@@ -18,7 +18,7 @@ def report(root, dataset, variants=('off', 'full')):
         path = folder / 'evaluation.json'
         if not path.exists():
             return dict(complete=False, waiting_for=str(path))
-        value = json.loads(path.read_text())
+        value = json.loads(path.read_text(encoding='utf-8'))
         rows = value['rows'] if dataset == 'avdn' else value['episodes']
         evaluations[variant] = {row['episode_id']: row for row in rows}
         if set(evaluations[variant]) != set(planned):
@@ -27,9 +27,9 @@ def report(root, dataset, variants=('off', 'full')):
         inputs[variant] = {}
         for episode in planned:
             result = folder / 'episodes' / episode / 'result.json'
-            if not result.exists() or not json.loads(result.read_text()).get('completed'):
+            if not result.exists() or not json.loads(result.read_text(encoding='utf-8')).get('completed'):
                 return dict(complete=False, waiting_for=str(result))
-            data = json.loads(result.read_text())
+            data = json.loads(result.read_text(encoding='utf-8'))
             inputs[variant][episode] = data['input_sha256']
             costs[variant]['requests'] += data['model_requests']
             costs[variant]['rounds'] += data['rounds']
