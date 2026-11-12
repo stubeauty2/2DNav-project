@@ -211,9 +211,10 @@ class RuntimeTests(unittest.TestCase):
 
         class InspectModel(ScriptedModel):
             def request(self, context, views):
-                assert 'spatial_evidence' in context
                 if self.cursor == 3:
                     assert context['spatial_evidence']['entities'][0]['state'] == 'supported'
+                else:
+                    assert 'spatial_evidence' not in context
                 return super().request(context, views)
 
         with tempfile.TemporaryDirectory() as directory:

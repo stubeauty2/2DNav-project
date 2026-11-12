@@ -69,9 +69,11 @@ class Agent:
         for attempt in range(3):
             context=self.context(mode,feedback,tools,candidate)
             if self.evidence_memory is not None:
-                context['spatial_evidence'] = self.evidence_memory.summarize(
+                evidence = self.evidence_memory.summarize(
                     views[0], self.position, self.observation_target(),
                     phase=getattr(self, 'phase', None))
+                if evidence['entities']:
+                    context['spatial_evidence'] = evidence
             record=self.model.request(context,views)
             self.allowed.update(self.model.successful_views)
             self.event('model_response',request_index=self.model.cursor-1,status=record['status'],

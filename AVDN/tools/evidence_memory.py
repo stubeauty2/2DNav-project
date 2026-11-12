@@ -7,6 +7,7 @@ from copy import deepcopy
 from math import dist
 
 from shapely.geometry import Polygon
+from .geometry import normalized
 
 
 def overlap(first, second):
@@ -69,14 +70,22 @@ class EvidenceMemory:
             state = 'conflicting' if support and relevant_rejections else (
                 'rejected_in_similar_view' if relevant_rejections else (
                     'reobserve' if rejected else 'supported' if support else 'uncertain'))
+            projection = None
+            if 'pixel_to_world' in current_view:
+                points = normalized(current_view, entity['polygon_xy_m'])
+                projection = dict(view_id=current_view['view_id'],
+                                  bbox=[min(p[0] for p in points), min(p[1] for p in points),
+                                        max(p[0] for p in points), max(p[1] for p in points)],
+                                  coordinates='[0,1000]; may extend outside the current image')
             rows.append(dict(entity_id=entity['entity_id'], center_xy_m=entity['center_xy_m'],
+                             current_projection=projection,
                              state=state, supporting_observation_groups=support,
                              evidence=[dict(view_id=e['view_id'], verdict=e['verdict'], reason=e['reason'])
                                        for e in entity['evidence'][-3:]],
                              distance_m=dist(position, entity['center_xy_m'])))
         rows.sort(key=lambda row: (row['state'] not in ('conflicting', 'reobserve'), row['distance_m']))
         return dict(entities=rows[:limit],
-                    policy='Use past judgments as conditional evidence. Recheck conflicts and changed views against current RGB. Supporting groups are uncalibrated counts.')
+                    policy='Match entity projections to the current image. For a rejected_in_similar_view entity, choose a different candidate or obtain a changed viewpoint before proposing it again. Recheck conflicting evidence against RGB. A changed view permits reconsideration but does not confirm identity. Supporting groups are uncalibrated counts.')
 
     def serialize(self):
         return deepcopy(self.entities)

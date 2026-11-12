@@ -37,6 +37,14 @@ class EvidenceTests(unittest.TestCase):
                           'roof', None, 'reject', 'mismatch')
         self.assertEqual(len(memory.entities), 2)
 
+    def test_entity_projection_uses_current_view_calibration(self):
+        memory = EvidenceMemory()
+        memory.record(self.candidate, self.view, 'roof', None, 'reject', 'mismatch')
+        calibrated = dict(self.view, image_size=[101, 101],
+                          pixel_to_world=[[1, 0, 0], [0, 1, 0], [0, 0, 1]])
+        row = memory.summarize(calibrated, [0, 0], 'roof')['entities'][0]
+        self.assertEqual(row['current_projection']['bbox'], [0., 0., 20., 20.])
+
 
 if __name__ == '__main__':
     unittest.main()
