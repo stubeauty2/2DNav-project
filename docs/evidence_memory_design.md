@@ -291,3 +291,5 @@ SatNav 的新增空间上下文按请求角色计算。决策读取 $R_{decision
 可复现消融使用命令行 evidence-memory 参数。AVDN 比较 off、history_evidence、instruction_no_temporal、instruction_graph；SatNav 比较 off、visual_alternatives、visual_independent，并保留 independent_no_write 的既有实验。tests/evidence_memory_run.py 统一运行相同固定预算与 Flash 模型，tests/evidence_memory_report.py 核对完整样本、公开输入哈希和模型后生成配对统计。结果文件中的 sources 指向实际评估目录。
 
 SatNav v4 的请求角色消融已完成。visual_alternatives 为 12/20，visual_independent 为 13/20，改变复核的空间记忆读取后新增两条成功、丢失一条，精确 McNemar p=1.0。逻辑请求 282→236，输入 token 2334344→1770225，工具调用 166→138，两组接口失败均为零。这是一次开发样本上的小幅成功率提升及调用减少，支持继续检验角色条件读取，统计显著性尚未获得。当前同时重放 v4 independent_no_write，以统一新增接口归一化后的替代关系写入消融。
+
+v4 independent_no_write 已完成，为 14/20、234 次逻辑请求、1698457 输入 token，225 个请求精确重放，接口失败为零。开启替代写入的 visual_independent 为 13/20，配对新增零条、丢失一条。先前 v3 的一次接口失败经归一化修复后成为成功，因此当前共同接口版本下的比较应使用 14 与 13。该结果支持简化替代写入，尚在运行的开发外实验继续按预先冻结的 visual_independent 配置完成，保留对原先选择的直接验证。
