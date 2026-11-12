@@ -8,7 +8,7 @@ from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 
 
 def main():
-    output = Path('out/evidence_memory_development/figures')
+    output = Path('docs/figures')
     output.mkdir(parents=True, exist_ok=True)
     plt.rcParams.update({'font.family': 'DejaVu Sans', 'pdf.fonttype': 42, 'svg.fonttype': 'none'})
     fig, ax = plt.subplots(figsize=(16, 8.2))

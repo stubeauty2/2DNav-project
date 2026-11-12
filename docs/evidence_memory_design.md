@@ -266,7 +266,7 @@ avdn_instruction_v4_development20 使用当前共同运行代码重放基线和 
 
 已有 PSC-AVDN 将多尺度观测、历史视觉拼图及语义网格结合；LookasideVLN 已将指令相关地标及方向关系编码到自中心图；Spatiotemporal Memory for Zero-Shot VLN 已联合任务进度、位姿锚定历史和空间几何。这些工作使一般性的“增加地图、历史或方向图”贡献空间有限。当前可检验的研究问题是历史语言约束的来源与时间有效性，以及候选状态在决策、复核两种读取方式中的影响。具体性能与时间边贡献需由配对消融支持。[PSC-AVDN](https://arxiv.org/html/2607.11529v1) [LookasideVLN](https://arxiv.org/html/2604.17190v1) [Spatiotemporal Memory](https://arxiv.org/html/2610.38318v1)
 
-模块图由 tests/make_constraint_memory_figure.py 生成，输出 out/evidence_memory_development/figures/constraint_spatial_memory.png、.svg、.pdf，展示当前已实现的两个适配配置。图中的原文约束提取只接收公开对话。图中的候选替代关系用于 SatNav 适配。图为实验方法图，研究结论以最终配对表及限制为准。
+模块图由 tests/make_constraint_memory_figure.py 生成，输出 docs/figures/constraint_spatial_memory.png、.svg、.pdf，展示当前已实现的两个适配配置。图中的原文约束提取只接收公开对话。图中的候选替代关系用于 SatNav 适配。图为实验方法图，研究结论以最终配对表及限制为准。
 
 AVDN 时间关系消融已完成，instruction_no_temporal 和 instruction_graph 在两个阈值下均为 6/20，成功集合一致。去时间边的请求数为 148，完整版本为 150，工具调用为 34 与 52。两条相对 off 新增的 IoU > 0.4 成功均来自单轮指令且没有时间纠正边，分别为一轮定位的飞机样本 avdn-2a2e0423d8673c1f，以及十轮探索后定位黑色矩形建筑的 avdn-ba9ff15fd8f4fdc3。当前提升应归于完整约束呈现及其与导航历史的交互，时间纠正机制尚无独立成功率收益。
 
