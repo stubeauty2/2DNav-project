@@ -353,3 +353,7 @@ SatNav 两轮均已完成。独立在线调用为 off 15/40、history_independen
 已实现 review_instruction 和 review_independent。最终目标复核返回 reject 或 uncertain 后打开记忆读取，首次有效目标复核前沿用基础上下文。AVDN 在随后的轮次提取原文约束，并读取观测地图与候选证据。SatNav 在随后决策读取观测地图及证据，随后复核读取纯 RGB 地图并使用替代候选输出协议。辅助地标复核失败保持当前开关状态。
 
 新增实际栅格回归覆盖先移动、再定位、首次复核拒绝、记忆启用、再次确认，比较两组启用前完整上下文和图像哈希，确认原移动确实执行。二十二项相关测试通过。avdn_review_trigger_development20 与 satnav_review_trigger_development20 已在共同接口修复版本上运行 off 与新变体，各二十条，使用已有 off 日志作严格匹配的共同前缀，所有新增调用使用 qwen3.7-flash。该轮复用开发样本，结果待完成。
+
+二十条开发实验已完成。AVDN review_instruction 在 IoU > 0.3 下为 6/20，off 为 5/20，在 IoU > 0.4 下为 5/20，off 为 4/20，均新增一条、丢失零条。平均 IoU 0.172066→0.196674，请求 137→148，输入 token 989935→1158591。SatNav review_independent 为 11/20，off 为 9/20，新增三条、丢失一条，平均终点距离 69.64718m→57.38279m，请求 247→252，输入 token 1446800→1807793。接口失败均为零。基线分别完整重放 137、247 个请求，模块分别重放 88、130 个请求。
+
+已启动 frozen40_review_followup_20261115，各数据集复用此前四十条固定输入，在共同修复版本上运行 off 与复核触发变体，匹配各自原 off 日志作为共同前缀。清单将用途明确标为已查看结果后的开发跟进。当前论文图仍展示上一轮 adaptive_instruction/history_independent，待本轮完整结果后同步最终采用的配置。
