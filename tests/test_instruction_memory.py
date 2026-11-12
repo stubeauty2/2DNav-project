@@ -9,6 +9,47 @@ from AVDN.tools.instruction_memory import SYSTEM, validate_memory, retrieve_memo
 
 
 class InstructionMemoryTests(unittest.TestCase):
+    def test_invalid_extraction_keeps_navigation_running_with_original_dialogue(self):
+        from AVDN.agent.io import read_jsonl
+        from AVDN.navigation import Agent
+        from AVDN.tools.sam3 import SAM3
+        from SatNav.environment import Environment
+        source = Path('out/satnav/pilot_20261109/inputs.jsonl')
+        if not source.exists():
+            self.skipTest('Frozen raster fixture required')
+        entry = dict(read_jsonl(source)[0], initialization=dict(direction=0., final_target='test', auxiliary=[]))
+
+        class Model:
+            def __init__(self):
+                self.cursor = 0
+                self.successful_views = set()
+                self.modes = []
+
+            def request(self, context, views):
+                self.modes.append(context['mode'])
+                self.successful_views.update(view['view_id'] for view in views)
+                if context['mode'] == 'instruction_memory':
+                    action = dict(action='instruction_memory', reason='Invalid fixture', nodes=[{}])
+                else:
+                    action = dict(view_id=views[0]['view_id'], bbox=[400, 400, 600, 600], reason='Test')
+                    action.update(dict(action='locate', target='final') if context['mode'] == 'decision'
+                                  else dict(action='review', verdict='confirm'))
+                self.cursor += 1
+                return dict(status='ok', response=dict(text=json.dumps(action)))
+
+        with tempfile.TemporaryDirectory() as directory:
+            env = Environment(entry['environment'], Path(directory) / 'views')
+            try:
+                model = Model()
+                agent = Agent(entry, env, model, SAM3(), directory, evidence_memory='instruction_graph')
+                self.assertEqual(agent.run()['termination'], 'confirmed_final')
+                self.assertEqual(model.modes, ['instruction_memory'] * 3 + ['decision', 'review'])
+                self.assertEqual(agent.instruction_memory['nodes'], [])
+                self.assertEqual(agent.episode['agent_input']['turns'], entry['agent_input']['turns'])
+                self.assertTrue(any(e['kind'] == 'instruction_memory_unavailable' for e in agent.events))
+            finally:
+                env.close()
+
     def test_review_trigger_preserves_navigation_until_failed_final_review(self):
         import hashlib
         from AVDN.agent.io import read_jsonl

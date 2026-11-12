@@ -358,7 +358,10 @@ class Agent:
             save_json(self.output / 'instruction_memory.json', self.instruction_memory)
             self.event('instruction_memory_created', memory=self.instruction_memory)
             return
-        raise Halt('interface_error')
+        self.instruction_memory = dict(action='instruction_memory', nodes=[],
+            reason='Extraction failed validation; use the original dialogue in navigation context')
+        save_json(self.output / 'instruction_memory.json', self.instruction_memory)
+        self.event('instruction_memory_unavailable', feedback=feedback)
 
     def run(self):
         try:
