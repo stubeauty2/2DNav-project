@@ -11,7 +11,7 @@ from .config import MAX_ROUNDS, MAX_TOOLS_PER_ROUND
 
 class Agent:
     def __init__(self, episode, environment, model, sam3, output, max_rounds=MAX_ROUNDS, max_tools=MAX_TOOLS_PER_ROUND, grounders=None, observation_grounder=None, observation_query_mode="full", evidence_memory='off'):
-        if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write'):
+        if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence'):
             raise ValueError('Unknown evidence memory variant')
         self.evidence_memory = None
         self.active_memory = evidence_memory == 'active'
@@ -19,12 +19,13 @@ class Agent:
         self.alternative_memory = evidence_memory in ('visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write')
         self.retain_alternatives = evidence_memory in ('visual_alternatives', 'visual_independent')
         self.independent_review = evidence_memory in ('visual_independent', 'independent_no_write')
-        self.visual_memory = evidence_memory in ('visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write')
-        self.visual_evidence = evidence_memory in ('visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write')
+        self.visual_memory = evidence_memory in ('visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence')
+        self.visual_evidence = evidence_memory in ('visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence')
+        self.history_memory = evidence_memory == 'history_evidence'
         self.alternative_edges = []
         self.memory_view_ids = set()
         self.unresolved_observations = []
-        self.remember_proposals = evidence_memory not in ('off', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write')
+        self.remember_proposals = evidence_memory not in ('off', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence')
         if evidence_memory not in ('off', 'visual'):
             from .tools.evidence_memory import EvidenceMemory
             self.evidence_memory = EvidenceMemory(
@@ -84,17 +85,20 @@ class Agent:
             polygons = {e['entity_id']: e['polygon_xy_m'] for e in self.evidence_memory.entities}
             map_evidence = [dict(row, polygon_xy_m=polygons[row['entity_id']])
                             for row in summary['entities']]
+        use_visual_memory = self.visual_memory
         if self.visual_memory:
             from .tools.visual_memory import build_memory_view
             observed = {v['view_id']: v for v in self.env.views.values()
                         if v['source'] == 'main' and v['view_id'] in self.allowed}
             observed[views[0]['view_id']] = views[0]
-            memory_view = build_memory_view(list(observed.values()), self.trajectory,
-                                            self.output / 'memory_maps', f'memory-{self.model.cursor:03d}',
-                                            evidence=map_evidence)
-            self.env.views[memory_view['view_id']] = memory_view
-            self.memory_view_ids.add(memory_view['view_id'])
-            views = list(views) + [memory_view]
+            use_visual_memory = not self.history_memory or len(observed) > 1 or bool(map_evidence)
+            if use_visual_memory:
+                memory_view = build_memory_view(list(observed.values()), self.trajectory,
+                                                self.output / 'memory_maps', f'memory-{self.model.cursor:03d}',
+                                                evidence=map_evidence)
+                self.env.views[memory_view['view_id']] = memory_view
+                self.memory_view_ids.add(memory_view['view_id'])
+                views = list(views) + [memory_view]
         for attempt in range(3):
             context=self.context(mode,feedback,tools,candidate)
             if self.alternative_memory:
@@ -106,7 +110,7 @@ class Agent:
                                if edge['phase'] == getattr(self, 'phase', None)
                                and edge['target'] == self.observation_target()][-6:],
                         instruction='Compare these unverified alternatives against the rejected or uncertain source candidate. Use the current camera projection to propose a distinct candidate for review. Historical suggestions require visual checking.')
-            if self.visual_memory:
+            if use_visual_memory:
                 context['visual_memory_contract'] = dict(
                     read_only_view_id=memory_view['view_id'],
                     current_camera_view_id=views[0]['view_id'],
