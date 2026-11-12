@@ -11,16 +11,19 @@ from .config import MAX_ROUNDS, MAX_TOOLS_PER_ROUND
 
 class Agent:
     def __init__(self, episode, environment, model, sam3, output, max_rounds=MAX_ROUNDS, max_tools=MAX_TOOLS_PER_ROUND, grounders=None, observation_grounder=None, observation_query_mode="full", evidence_memory='off'):
-        if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence'):
+        if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write'):
             raise ValueError('Unknown evidence memory variant')
         self.evidence_memory = None
         self.active_memory = evidence_memory == 'active'
         self.consensus_memory = evidence_memory == 'consensus'
-        self.visual_memory = evidence_memory in ('visual', 'visual_evidence')
-        self.visual_evidence = evidence_memory == 'visual_evidence'
+        self.alternative_memory = evidence_memory in ('visual_alternatives', 'alternatives_no_write')
+        self.retain_alternatives = evidence_memory == 'visual_alternatives'
+        self.visual_memory = evidence_memory in ('visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write')
+        self.visual_evidence = evidence_memory in ('visual_evidence', 'visual_alternatives', 'alternatives_no_write')
+        self.alternative_edges = []
         self.memory_view_ids = set()
         self.unresolved_observations = []
-        self.remember_proposals = evidence_memory not in ('off', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence')
+        self.remember_proposals = evidence_memory not in ('off', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write')
         if evidence_memory not in ('off', 'visual'):
             from .tools.evidence_memory import EvidenceMemory
             self.evidence_memory = EvidenceMemory(
@@ -93,6 +96,15 @@ class Agent:
             views = list(views) + [memory_view]
         for attempt in range(3):
             context=self.context(mode,feedback,tools,candidate)
+            if self.alternative_memory:
+                if mode == 'review':
+                    context['alternative_candidate_contract'] = True
+                elif self.alternative_edges:
+                    context['candidate_alternatives'] = dict(
+                        edges=[edge for edge in self.alternative_edges
+                               if edge['phase'] == getattr(self, 'phase', None)
+                               and edge['target'] == self.observation_target()][-6:],
+                        instruction='Compare these unverified alternatives against the rejected or uncertain source candidate. Use the current camera projection to propose a distinct candidate for review. Historical suggestions require visual checking.')
             if self.visual_memory:
                 context['visual_memory_contract'] = dict(
                     read_only_view_id=memory_view['view_id'],
@@ -115,7 +127,7 @@ class Agent:
                 continue
             try:
                 raw_action=parse_action(record['response']['text'])
-                action=validate_action(raw_action,review=mode=='review')
+                action=validate_action(raw_action,review=mode=='review', alternatives=self.alternative_memory)
                 if action!=raw_action:
                     self.event('format_normalization',raw_action=raw_action,action=action,
                                note='Normalized output syntax; no movement or target confirmation inferred')
@@ -172,6 +184,7 @@ class Agent:
                 if self.consensus_memory:
                     self.memory.pop('tentative_final', None)
                 self.record_evidence(candidate, main, answer, proposal['target'])
+                self.record_alternatives(answer, candidate, main, detail, proposal['target'])
                 self.memory['candidates'].append(dict(candidate,target=proposal['target'],
                     status=answer['verdict'],reason=answer['reason']))
                 self.event('review_result',answer=answer,candidate=candidate)
@@ -192,6 +205,33 @@ class Agent:
                     self.final_confirmed(refined,answer['reason'],view)
             return
         raise Halt('invalid_review_limit')
+
+    def record_alternatives(self, answer, candidate, main, detail, target_role):
+        if not self.retain_alternatives or target_role != 'final':
+            return
+        from .tools.evidence_memory import overlap
+        target = self.observation_target()
+        phase = getattr(self, 'phase', None)
+        for alternative in answer.get('alternatives', []):
+            try:
+                view = self.env.view(alternative['view_id'], {main['view_id'], detail['view_id']})
+                located = self.env.locate(view, alternative['bbox'])
+            except ValueError as exc:
+                self.event('invalid_alternative', alternative=alternative, error=str(exc))
+                continue
+            if overlap(candidate['polygon_xy_m'], located['polygon_xy_m']) >= 0.5:
+                self.event('duplicate_alternative', alternative=alternative)
+                continue
+            entity_id = self.evidence_memory.record(
+                located, main, target, phase, 'proposed', alternative['reason'])
+            edge = dict(source_polygon_xy_m=candidate['polygon_xy_m'], alternative_entity_id=entity_id,
+                        source_verdict=answer['verdict'], reason=alternative['reason'],
+                        observation_view_id=view['view_id'], phase=phase, target=target)
+            if edge not in self.alternative_edges:
+                self.alternative_edges.append(edge)
+            self.event('alternative_recorded', edge=edge, candidate=located)
+        save_json(self.output / 'candidate_alternatives.json', self.alternative_edges)
+        save_json(self.output / 'spatial_evidence.json', self.evidence_memory.serialize())
 
     def confirmation_consistent(self, candidate, main):
         if not self.consensus_memory:

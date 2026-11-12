@@ -70,6 +70,13 @@ class Model:
             # object without anchoring on earlier guesses about different candidates.
             safe['memory']={'confirmed_auxiliary':safe.get('memory',{}).get('confirmed_auxiliary',[])}
         system=self.review_prompt if context.get('mode')=='review' else self.decision_prompt
+        if context.get('mode') == 'review' and context.get('alternative_candidate_contract'):
+            system += ('\nAlso return an alternatives array with zero to two nearby visible candidate objects '
+                       'that could better match the instruction. Each item must contain view_id, bbox in '
+                       '[0,1000] coordinates, and reason explaining its visible distinguishing relationship '
+                       'to the current proposal. Use only the supplied camera views. Use [] when no '
+                       'specific alternative is visible. Keep the verdict about the CURRENT proposal. '
+                       'Alternatives are unverified hypotheses requiring their own later review.')
         assets=[dict(view_id=v['view_id'],image_path=v['image_path'],
                      sha256=hashlib.sha256(Path(v['image_path']).read_bytes()).hexdigest()) for v in views]
         signature=digest(dict(system=system,context=safe,assets=assets,model=request_model,

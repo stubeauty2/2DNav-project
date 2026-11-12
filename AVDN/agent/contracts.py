@@ -16,7 +16,19 @@ def number(value):
         raise ValueError('Coordinate or angle must be a finite number')
     return value
 
-def validate_action(a, review=False):
+def validate_action(a, review=False, alternatives=False):
+    if review and alternatives and 'alternatives' in a:
+        proposals = a['alternatives']
+        if not isinstance(proposals, list) or len(proposals) > 2:
+            raise ValueError('alternatives must contain at most two visible candidates')
+        for proposal in proposals:
+            if not isinstance(proposal, dict) or set(proposal) != {'view_id', 'bbox', 'reason'}:
+                raise ValueError('Each alternative requires view_id, bbox, reason')
+            if not isinstance(proposal['reason'], str) or not proposal['reason'].strip():
+                raise ValueError('Alternative requires a visible distinguishing reason')
+            validate_action(dict(proposal, action='locate', target='final'))
+        action = validate_action({k: v for k, v in a.items() if k != 'alternatives'}, review=True)
+        return dict(action, alternatives=proposals)
     # Some providers annotate the already-required corner convention. It is
     # redundant metadata, not a coordinate conversion or a new action.
     if 'bbox_format' in a:
