@@ -1,10 +1,43 @@
-# 原文约束与条件空间记忆实验记录
+# 复核条件化空间证据记忆与实验记录
 
 ## 状态
 
-当前代码位于 codex/spatial-evidence-memory，新增模型调用统一使用 qwen3.7-flash。AVDN adaptive_instruction 与 SatNav history_independent 已完成各四十条新增样本验证。独立在线调用下，AVDN 在 IoU > 0.3 为基线 8/40、模块 7/40，SatNav 为 15/40、14/40。追加共同请求前缀控制后，AVDN 为 8/40、5/40，SatNav 为 15/40、15/40。二十条开发样本上的提升未获得这批新增样本支持，两个数据集均改善的目标尚未达到。
+当前代码位于 codex/spatial-evidence-memory，新增模型调用统一使用 qwen3.7-flash。当前样本配置为 AVDN review_evidence 与 SatNav review_independent，均在最终目标复核返回 reject 或 uncertain 后启用空间记忆读取。在各四十条开发跟进样本上，AVDN 的 IoU > 0.3 成功数为 8→9，IoU > 0.4 为 6→7，SatNav 的停止成功数为 15→17，接口失败均为零。两组均增加调用成本。样本已参与方案调整，数值属于开发阶段配对消融，统计显著性尚未获得。
 
-本文按实验先后保留设计变化及失败结果。开头的假设、共享模块、协议和 Mermaid 图属于初始设计记录。最新实现见末尾“条件启用实验”和“扩大固定验证样本”，最新数值以各版本配对报告为准。docs/figures/constraint_spatial_memory 的 PNG、SVG 和 PDF 已更新为当前两个配置，展示提议动作触发的语言检索、历史门控空间检索及观测证据回写。
+本文按实验先后保留设计变化及失败结果。下方“当前方法与论文定位”描述目前有效的配置，后续初始假设、Mermaid 图及历史结果按时间保留。docs/figures/constraint_spatial_memory 的 PNG、SVG 和 PDF 已同步当前配置，展示复核结果触发的检索、视角条件证据和数据集读取适配。
+
+## 当前方法与论文定位
+
+原始 navAgent 中 memory 是包含 visits、confirmed_auxiliary、candidates、recent_decisions 的字典，recent_decisions 保留最近三次动作。决策读取这些结构化历史，模型传输层将复核的基础 memory 压缩为 confirmed_auxiliary。SatNav 继承该基础 Agent，并增加语言路线和停止控制相关上下文。
+
+当前模块研究复核失败后的历史证据读取时机，以及历史拒绝在新视角下的适用条件。记忆由已观测二维地图和带出处的候选实体证据构成。地图将已经交付的主视图 RGB、有效掩码和执行轨迹投影到北向上的画布。实体记录世界坐标多边形、目标语义、任务阶段、观测范围、复核结论和理由。
+
+对目标与阶段相同且多边形 IoU 至少为 0.5 的候选进行关联。观测范围 IoU 至少为 0.8 的证据归入同组，支持数按观测组计数。历史拒绝仅在当前观测范围与其来源范围 IoU 至少为 0.8 时参与有效拒绝状态计算。视角改变后可检索为 reobserve，互相矛盾的支持与拒绝保留为 conflicting。检索优先冲突与待重观测状态，再按当前位置距离排序，最多返回六个实体。阈值固定，证据组计数尚未进行概率校准。
+
+令 $u_t$ 表示第 $t$ 次最终目标复核结果，读取开关为 $g_t=g_{t-1}\lor\mathbb{1}[u_t\in\{reject,uncertain\}]$，初始 $g_0=0$。地图还要求存在跨步主视图历史或当前目标证据。原始对话继续参与导航。当前有效配置的新增记忆调用集中在空间地图及候选证据。
+
+- AVDN 的 decision 与 review 均读取地图、候选状态与当前相机投影，最终框由相机视图定位和复核产生。运行参数为 review_evidence。
+- SatNav 的 decision 读取地图及候选证据，review 读取 RGB 地图和相机候选，并可提出最多两个临时替代候选。替代提议保留在近期动作上下文中，长期候选证据由实际复核更新。运行参数为 review_independent。已有路线与物理 STOP 控制继续参与导航。
+
+论文可将贡献定位为“复核条件化的空间证据读取”，重点描述证据来源、观测条件有效性、失败触发和请求角色适配的组合。PSC-AVDN 已包含多尺度观测和结构化空间记忆，近期零样本导航工作也已研究任务、时间与空间记忆，因此这些已有机制应在相关工作中充分归属。[PSC-AVDN](https://arxiv.org/html/2607.11529v1)，[What Should a Navigator Remember?](https://arxiv.org/html/2610.38318v1)
+
+SatNav 官方工作给出了历史帧采样、压缩和其他记忆变体。本项目当前使用连续动作适配器及 30m 停止成功规则，论文表格应明确该评测协议，并将官方 SatSim 指标另行核对。[SatNav](https://arxiv.org/html/2609.31507v1)
+
+### 四十条样本配对结果
+
+| 数据集与配置 | 成功数 | 配对新增/丢失 | 连续指标 | 逻辑请求 | 输入 token |
+| --- | --- | --- | --- | --- | --- |
+| AVDN off | 8/40 | — | 平均 IoU 0.116399 | 285 | 1366789 |
+| AVDN review_instruction | 7/40 | 0/1 | 平均 IoU 0.107803 | 343 | 2116399 |
+| AVDN review_evidence | 9/40 | 2/1 | 平均 IoU 0.136051 | 326 | 2085311 |
+| SatNav off | 15/40 | — | 平均终点距离 115.55385m | 420 | 2637812 |
+| SatNav review_independent | 17/40 | 3/1 | 平均终点距离 114.77028m | 454 | 3211009 |
+
+AVDN 表中成功率使用 IoU > 0.3，IoU > 0.4 对应 off、review_instruction、review_evidence 分别为 6/40、5/40、7/40。有效配置相对基线提升分别为 2.5、5.0 个百分点，精确 McNemar p 分别为 1.0、0.625。两组初始化与工具固定，新调用均使用 qwen3.7-flash，完全相同的请求前缀重放基线响应。模型输入首次变化后转入实时调用，逻辑请求与 token 汇总包含重放记录。
+
+该四十条批次最初独立于早期开发样本抽取，后续已用于失败分析和配置选择。此前二十条开发样本上，AVDN review_evidence 与 off 同为 5/20，SatNav review_independent 为 11/20，off 为 9/20。额外语言提取在二十条开发样本上帮助一条成功，在四十条跟进中出现退化，全部记录继续保留。当前增益支持样本级开发结果，独立泛化仍需后续验证。
+
+AVDN 对应 frozen40_review_evidence_20261115/avdn/off_vs_review_evidence.json，SatNav 对应 frozen40_review_repaired_20261115/satnav/off_vs_review_independent.json。复现统计可使用 tests/evidence_memory_report.py，运行入口为 tests/evidence_memory_run.py。重跑使用新输出目录，并复制清单指定的公开输入与共享初始化，以保留原始请求日志和代码快照。SatNav 的共享空间读取适配消融正在 frozen40_shared_spatial_20261115/satnav 运行。
 
 ## 假设
 
