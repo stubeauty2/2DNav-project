@@ -5,7 +5,7 @@ from math import comb
 from pathlib import Path
 
 
-def report(root, dataset, variants=('off', 'full')):
+def report(root, dataset, variants=('off', 'full'), baseline_folder=None):
     if len(variants) != 2 or variants[0] == variants[1]:
         raise ValueError('Choose two distinct variants for a paired comparison')
     root = Path(root)
@@ -14,8 +14,12 @@ def report(root, dataset, variants=('off', 'full')):
     costs = {}
     inputs = {}
     models = {}
+    sources = {}
     for variant in variants:
         folder = root / variant / 'avdn' if dataset == 'avdn' else root / variant
+        if variant == variants[0] and baseline_folder is not None:
+            folder = Path(baseline_folder)
+        sources[variant] = str(folder.resolve())
         manifest_path = folder / 'run_manifest.json'
         if not manifest_path.exists():
             return dict(complete=False, waiting_for=str(manifest_path))
@@ -79,7 +83,7 @@ def report(root, dataset, variants=('off', 'full')):
         metrics.append(dict(iou_threshold=threshold, baseline=sum(p[0] for p in pairs),
                             module=sum(p[1] for p in pairs), gained=gained, lost=lost,
                             exact_mcnemar_p=p, count=len(planned)))
-    result = dict(complete=True, dataset=dataset, variants=variants, models=models, metrics=metrics, costs=costs,
+    result = dict(complete=True, dataset=dataset, variants=variants, models=models, sources=sources, metrics=metrics, costs=costs,
                   cost_scope='Logical journaled requests including replay. Token totals cover available usage records; replay incurs no new provider charge.',
                   scope='Previously evaluated development sample; independent validation pending')
     name = 'paired_report.json' if tuple(variants) == ('off', 'full') else '_vs_'.join(variants) + '.json'
@@ -91,7 +95,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root')
     parser.add_argument('--dataset', choices=('avdn', 'satnav'), required=True)
+    parser.add_argument('--baseline-folder', type=Path,
+                        help='Existing evaluated first-variant folder with matching frozen public inputs')
     parser.add_argument('--variants', nargs=2, default=['off', 'full'],
                         choices=['off', 'full', 'no_proposals', 'no_association', 'no_conditional_negative', 'active','consensus','visual','visual_evidence','visual_alternatives','alternatives_no_write','visual_independent','independent_no_write','history_evidence','instruction_graph','instruction_no_temporal'])
     args = parser.parse_args()
-    print(json.dumps(report(args.root, args.dataset, args.variants), indent=2))
+    print(json.dumps(report(args.root, args.dataset, args.variants, args.baseline_folder), indent=2))
