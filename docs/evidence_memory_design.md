@@ -321,3 +321,9 @@ SatNav independent_no_write 为 6/20，与 visual_independent 成功集合相同
 2026-11-13 已实现 deferred_instruction 与 history_independent。前者沿用 instruction_graph 的出处、时间边和历史地图，在第一轮仍未结束任务时，于第二轮前提取语言约束。首轮结束任务的轨迹不发生该提取调用。后者沿用 independent_no_write 的地图和复核读取方式，使用历史可用条件启用地图，并从第二轮开始提供替代候选输出协议。两个变体均由原组件配置派生，调用、轮数和工具预算沿用相同协议。
 
 实际栅格测试比较了 off 与两个新变体首轮决策和复核的完整上下文及图像哈希，并验证第一轮拒绝后发生约束提取、地图检索及后续复核协议切换。二十二项相关测试通过。两个原二十条开发批次位于 avdn_deferred_development20 与 satnav_deferred_development20，均以 v4 off 请求日志作为精确共同前缀。所有新增调用为 qwen3.7-flash，运行结果待完成。
+
+AVDN deferred_instruction 已完成，与 off 在两个成功阈值下的集合相同，分别为 5/20 与 4/20，请求数 137→147，输入 token 989935→950377。补充查看全样本平均 IoU 得到 0.172066→0.186793，仍缺少成功率提升。配对报告已同时输出平均 IoU 或 SatNav 平均终点距离及有效样本数，成功率、配对转换和调用成本继续逐项报告。
+
+SatNav history_independent 在第十二条轨迹触发旧视图重观测除零。当前已到达语言终点，但目标候选来自终点范围外的历史视图，停止控制计算 step/distance 时 distance 为零。修正后在同一位置按路线终点朝向重观测，并清除暂定最终目标，后续继续正常视觉确认。新增针对该控制路径的回归，SatNav 十一项运行测试通过。原失败日志保留，satnav_deferred_v2_development20 在共同修正下重放 off 及恢复模块组。
+
+AVDN 新 adaptive_instruction 在模型提出 explore 或 give_up 时先提取语言约束，再在原位置重新决策。该提议保存在触发事件中，实际执行和近期决策记录从重新决策之后开始。第一轮直接确认目标的流程沿用原路径，第一轮拒绝候选后仍在下一轮前提取约束。实际栅格测试验证了 decision→instruction_memory→decision→review 顺序以及原提议移动尚未执行，六项指令记忆测试通过。avdn_adaptive_development20 已启动，以 off 为共同请求前缀。该版本用于检验在执行首次探索前检索是否比跨步后检索有效。

@@ -66,6 +66,12 @@ def report(root, dataset, variants=('off', 'full'), baseline_folder=None):
         raise ValueError('Paired public inputs differ')
     if models[variants[0]] != models[variants[1]]:
         raise ValueError('Paired review models differ; rerun the baseline with the same model')
+    continuous = {}
+    for variant in variants:
+        rows = evaluations[variant].values()
+        values = ([row.get('iou') or 0. for row in rows] if dataset == 'avdn'
+                  else [row['stop_distance_m'] for row in rows if row.get('stop_distance_m') is not None])
+        continuous[variant] = dict(count=len(values), mean=sum(values) / len(values) if values else None)
     thresholds = (0.3, 0.4) if dataset == 'avdn' else (None,)
     metrics = []
     for threshold in thresholds:
@@ -85,6 +91,8 @@ def report(root, dataset, variants=('off', 'full'), baseline_folder=None):
                             module=sum(p[1] for p in pairs), gained=gained, lost=lost,
                             exact_mcnemar_p=p, count=len(planned)))
     result = dict(complete=True, dataset=dataset, variants=variants, models=models, sources=sources, metrics=metrics, costs=costs,
+                  continuous_metric='mean_iou_all_episodes' if dataset == 'avdn' else 'mean_stop_distance_m',
+                  continuous_values=continuous,
                   cost_scope='Logical journaled requests including replay. Token totals cover available usage records; replay incurs no new provider charge.',
                   scope=sample.get('purpose', 'Sample selection scope unspecified'))
     name = 'paired_report.json' if tuple(variants) == ('off', 'full') else '_vs_'.join(variants) + '.json'

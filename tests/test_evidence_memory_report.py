@@ -30,6 +30,7 @@ class ReportTests(unittest.TestCase):
             self.assertTrue(result['complete'])
             self.assertEqual(result['sources']['off'], str(baseline.resolve()))
             self.assertEqual(result['metrics'][0]['baseline'], 1)
+            self.assertEqual(result['continuous_values']['off'], dict(count=1, mean=.5))
             result_path = module / 'episodes' / 'sample' / 'result.json'
             data = json.loads(result_path.read_text())
             data['input_sha256'] = 'different'
