@@ -267,3 +267,13 @@ avdn_instruction_v4_development20 使用当前共同运行代码重放基线和 
 已有 PSC-AVDN 将多尺度观测、历史视觉拼图及语义网格结合；LookasideVLN 已将指令相关地标及方向关系编码到自中心图；Spatiotemporal Memory for Zero-Shot VLN 已联合任务进度、位姿锚定历史和空间几何。这些工作使一般性的“增加地图、历史或方向图”贡献空间有限。当前可检验的研究问题是历史语言约束的来源与时间有效性，以及候选状态在决策、复核两种读取方式中的影响。具体性能与时间边贡献需由配对消融支持。[PSC-AVDN](https://arxiv.org/html/2607.11529v1) [LookasideVLN](https://arxiv.org/html/2604.17190v1) [Spatiotemporal Memory](https://arxiv.org/html/2610.38318v1)
 
 模块图由 tests/make_constraint_memory_figure.py 生成，输出 out/evidence_memory_development/figures/constraint_spatial_memory.png、.svg、.pdf，展示当前已实现的两个适配配置。图中的原文约束提取只接收公开对话。图中的候选替代关系用于 SatNav 适配。图为实验方法图，研究结论以最终配对表及限制为准。
+
+AVDN 时间关系消融已完成，instruction_no_temporal 和 instruction_graph 在两个阈值下均为 6/20，成功集合一致。去时间边的请求数为 148，完整版本为 150，工具调用为 34 与 52。两条相对 off 新增的 IoU > 0.4 成功均来自单轮指令且没有时间纠正边，分别为一轮定位的飞机样本 avdn-2a2e0423d8673c1f，以及十轮探索后定位黑色矩形建筑的 avdn-ba9ff15fd8f4fdc3。当前提升应归于完整约束呈现及其与导航历史的交互，时间纠正机制尚无独立成功率收益。
+
+SatNav v4 重放结束，off/visual_independent 保持 9/20 与 13/20，新增四条、丢失零条，接口失败为零。完整版本 236 个请求全部重放；off 247 个请求中 233 个重放，空字段归一化后有一条轨迹在分歧点继续在线推理。输入 token 分别为 1446800 与 1770225。两组采用相同当前接口代码。
+
+## 模块开发外固定样本
+
+使用 tests/evidence_memory_prepare_holdout.py、种子 20261114，各冻结二十条公开输入，输出 out/evidence_memory_holdout/frozen20_20261114。排除此前 memory 开发清单中的全部样本以及初始六条样本，按 ID 排序后随机抽样，SatNav 保持十条 seen 与十条 unseen。抽样时只读取公开输入和 ID，冻结选择后才复制 evaluator-only 注释。AVDN 使用可用的既有公开初始化，SatNav 使用相同历史批次的公开初始化、语义路线缓存及冻结训练先验。历史项目曾运行这些输入，因此此处“开发外”指对当前记忆模块开发的留出。
+
+两数据集已启动 off 与既定完整版本配对，AVDN 为 instruction_graph，SatNav 为 visual_independent。全部新增调用使用 qwen3.7-flash。初始化缓存由两个版本共享。代码及提示在这次验证期间冻结，当前结果尚待完成。开发集消融和留出结果分别报告。
