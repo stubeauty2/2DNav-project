@@ -2,9 +2,9 @@
 
 ## 状态
 
-用户新增的完整评估正在 out/evidence_memory_full_v1_20261113 运行。AVDN 使用 datasets/FULL/test_unseen_full_data.json 的全部 432 条，已核对全部 ID 和原始指令。SatNav 使用官方 LandmarkSet 难度 0–3 分层抽取 100 条，每级 25 条，seen/unseen 各 50 条，排除此前选中过的 450 条轨迹。下方四十条表格仍是已完成的开发结果，完整评估完成后另行汇总。
+完整评估已在 out/evidence_memory_full_v1_20261113 完成，共 1696 次轨迹运行。AVDN 使用 datasets/FULL/test_unseen_full_data.json 的全部 432 条，SatNav 使用官方 LandmarkSet 难度 0–3 分层抽取的 100 条，每级 25 条，seen/unseen 各 50 条，排除此前选中过的 450 条轨迹。完整方案在 AVDN 的 IoU > 0.3 成功数为 80→73，在 SatNav 为 43→44。本轮未复现四十条开发样本上的稳定增益，详细消融、成本和分层表见文末“完整 AVDN 与分层 SatNav 评估”。
 
-当前代码位于 codex/spatial-evidence-memory，新增模型调用统一使用 qwen3.7-flash。当前样本配置为 AVDN review_evidence 与 SatNav review_independent，均在最终目标复核返回 reject 或 uncertain 后启用空间记忆读取。在各四十条开发跟进样本上，AVDN 的 IoU > 0.3 成功数为 8→9，IoU > 0.4 为 6→7，SatNav 的停止成功数为 15→17，接口失败均为零。两组均增加调用成本。样本已参与方案调整，数值属于开发阶段配对消融，统计显著性尚未获得。
+当前代码位于 codex/spatial-evidence-memory，新增模型调用统一使用 qwen3.7-flash。评估的完整配置为 AVDN review_evidence 与 SatNav review_independent，均在最终目标复核返回 reject 或 uncertain 后启用空间记忆读取。此前各四十条开发跟进样本上，AVDN 的 IoU > 0.3 成功数为 8→9，IoU > 0.4 为 6→7，SatNav 的停止成功数为 15→17。这些小样本已参与方案调整，其历史结果继续保留。
 
 本文按实验先后保留设计变化及失败结果。下方“当前方法与论文定位”描述目前有效的配置，后续初始假设、Mermaid 图及历史结果按时间保留。docs/figures/constraint_spatial_memory 的 PNG、SVG 和 PDF 已同步当前配置，展示复核结果触发的检索、视角条件证据和数据集读取适配。
 
@@ -413,3 +413,59 @@ SatNav 首轮四十条跟进已完成，为 off 15/40、review_independent 17/40
 AVDN 比较 off、history_evidence、review_evidence，检验空间记忆及复核触发条件。SatNav 比较 off、history_independent、review_evidence、review_independent，检验复核触发与数据集读取适配。每个数据集划分两个互斥运行分片，各变体在同一分片按顺序运行，模块匹配该分片 off 请求日志的严格共同前缀，输入首次变化后实时调用。策略及运行时代码在开始推理前冻结。
 
 tests/evidence_memory_prepare_full.py 冻结样本、配额、来源和分片清单，tests/evidence_memory_full_run.py 调用既有初始化、规划、导航与评估入口。聚合检查完整 ID 分区、每组公共输入、模型与运行时版本，汇总全样本配对统计及 SatNav 各难度和 seen/unseen 分组。新增两项回归验证分片计数、缺失距离、重复 ID 和混合运行时的处理，均通过。
+
+### 全量配对结果
+
+AVDN 每组 432 条，成功阈值均为严格大于。off 保留原始 agent memory，去除本次新增空间证据模块。history_evidence 使用历史可用条件读取空间记忆，review_evidence 进一步要求最终目标复核 reject 或 uncertain。
+
+| AVDN 配置 | IoU > 0.3 成功数与率 | IoU > 0.4 成功数与率 | 平均 IoU | 相对 off 新增/丢失，阈值 0.3 | 精确 McNemar p |
+| --- | --- | --- | --- | --- | --- |
+| off | 80/432，18.52% | 60/432，13.89% | 0.122451 | — | — |
+| history_evidence，去复核触发 | 76/432，17.59% | 60/432，13.89% | 0.117065 | 7/11 | 0.480682 |
+| review_evidence，完整空间模块 | 73/432，16.90% | 56/432，12.96% | 0.113027 | 0/7 | 0.015625 |
+
+完整模块相对 off 的成功率下降 1.62 个百分点。阈值 0.4 下新增零条、丢失四条，p=0.125。相对 history_evidence，完整模块在阈值 0.3 下新增六条、丢失九条，p=0.607239。上述 p 均为未经多重比较校正的双侧精确检验。此轮 AVDN 结果不支持该模块带来成功率提升。
+
+SatNav 每组 100 条，采用项目连续动作适配器的物理停止规则，成功要求实际停止且终点距离不超过 30m。history_independent 去除复核触发，保留角色适配。review_evidence 将空间证据提供给 decision 与 review。review_independent 在复核触发后启用角色适配，其中 review 读取 RGB 地图并可提出临时替代候选。
+
+| SatNav 配置 | 成功数与率 | 平均终点距离 m | 相对 off 新增/丢失 | 精确 McNemar p |
+| --- | --- | --- | --- | --- |
+| off | 43/100，43% | 93.410806 | — | — |
+| history_independent，去复核触发 | 44/100，44% | 93.671726 | 8/7 | 1.0 |
+| review_evidence，共享空间证据 | 38/100，38% | 107.104975 | 3/8 | 0.226563 |
+| review_independent，完整角色适配 | 44/100，44% | 93.129310 | 4/3 | 1.0 |
+
+完整方案比 off 多成功一条，平均终点距离下降 0.281496m。加入复核触发后相对 history_independent 新增六条、丢失六条，成功率相同。角色适配相对 review_evidence 新增七条、丢失一条，p=0.070313。该对照同时改变复核证据读取及临时替代候选协议，衡量两项调整的组合。当前 100 条结果仍缺少统计显著的成功率增益。
+
+### SatNav 难度分层
+
+各格为成功条数，各难度均为 25 条。
+
+| 配置 | 难度 0 | 难度 1 | 难度 2 | 难度 3 | seen，50 条 | unseen，50 条 |
+| --- | --- | --- | --- | --- | --- | --- |
+| off | 17 | 11 | 10 | 5 | 23 | 20 |
+| history_independent | 15 | 14 | 9 | 6 | 24 | 20 |
+| review_evidence | 14 | 10 | 8 | 6 | 22 | 16 |
+| review_independent | 18 | 11 | 9 | 6 | 23 | 21 |
+
+完整方案的难度 0、3 各增加一条，难度 2 减少一条。各层样本量为 25，整体按难度等额抽样，汇总成功率反映该平衡样本。难度标签来源于 LandmarkSet，因此本次 SatNav 选样范围沿用 LandmarkSet。Road 与 Boundary 的现有数据没有对应官方难度标签。当前连续动作适配器的数值需要按其协议引用，与官方 SatSim 指标对齐仍待单独完成。
+
+### 调用成本与运行审计
+
+| 数据集与配置 | 逻辑请求数 | 输入 token | 重放请求 | 最终接口失败轨迹 |
+| --- | --- | --- | --- | --- |
+| AVDN off | 3260 | 17207530 | 0 | 1 |
+| AVDN history_evidence | 4347 | 31181742 | 729 | 1 |
+| AVDN review_evidence | 4150 | 28361653 | 1809 | 1 |
+| SatNav off | 1162 | 7109746 | 0 | 0 |
+| SatNav history_independent | 1334 | 10292034 | 125 | 0 |
+| SatNav review_evidence | 1348 | 9919241 | 694 | 0 |
+| SatNav review_independent | 1267 | 8783030 | 694 | 0 |
+
+AVDN 完整方案逻辑请求增加 27.30%，输入 token 增加 64.82%。SatNav 完整方案分别增加 9.04% 和 23.54%。逻辑成本包含严格匹配的重放请求，其重放部分没有新增服务计费。token 统计使用可用 usage，单独归档的传输失败尝试未并入此表。
+
+SatNav 一条、AVDN 三条轨迹曾因 SSL/连接错误终止，已保留原始结果与请求日志并恢复。AVDN 首次恢复仍遇到 SSL 错误，第二次恢复成功。恢复前后成功总数相同。归档共保留 21 次失败请求，最终有效日志仍有七次已被流程重试恢复的传输错误。最终 AVDN 三组各有一条模型格式校验失败，分别涉及动作字段或 reason 长度，均按失败计入。SatNav 四组最终接口失败均为零。原始调度器记录的 worker_failures.json 保留历史中断，最终结果以 completion_audit.json、experiment_status.json 和完整配对报告为准。
+
+全部 16868 条最终导航请求日志的模型均为 qwen3.7-flash。每组样本 ID、公共输入指纹、运行时版本和模型一致性检查通过。AVDN 初始化复用共享历史缓存，432 条中有 86 条此前曾选入 memory 开发样本，另外 346 条此前未选入。SatNav 本轮初始化与语义规划重新调用 Flash，100 条样本排除了此前选过的轨迹。测试集和这轮结果已被查看，其后续用途需体现这一实验时间顺序。
+
+结果保存在 out/evidence_memory_full_v1_20261113。summary.json 汇总配对成功数，各数据集 off_vs_*.json 包含成本及连续指标，satnav/stratified_results.json 包含全部难度与 seen/unseen 组合，component_comparisons.json 记录模块间配对差异，completion_audit.json 记录终止状态与模型检查。两个 sample_manifest.json 固定逐条样本及来源，selection_protocol.json 固定抽样协议。聚合可用 `python -B tests/evidence_memory_full_run.py out/evidence_memory_full_v1_20261113 --aggregate-only` 复现。完成后重新运行五个记忆与报告测试模块，共 21 项通过。原始两个分支引用经再次核对保持原提交。
