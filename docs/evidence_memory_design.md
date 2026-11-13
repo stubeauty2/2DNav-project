@@ -2,6 +2,8 @@
 
 ## 状态
 
+用户新增的完整评估正在 out/evidence_memory_full_v1_20261113 运行。AVDN 使用 datasets/FULL/test_unseen_full_data.json 的全部 432 条，已核对全部 ID 和原始指令。SatNav 使用官方 LandmarkSet 难度 0–3 分层抽取 100 条，每级 25 条，seen/unseen 各 50 条，排除此前选中过的 450 条轨迹。下方四十条表格仍是已完成的开发结果，完整评估完成后另行汇总。
+
 当前代码位于 codex/spatial-evidence-memory，新增模型调用统一使用 qwen3.7-flash。当前样本配置为 AVDN review_evidence 与 SatNav review_independent，均在最终目标复核返回 reject 或 uncertain 后启用空间记忆读取。在各四十条开发跟进样本上，AVDN 的 IoU > 0.3 成功数为 8→9，IoU > 0.4 为 6→7，SatNav 的停止成功数为 15→17，接口失败均为零。两组均增加调用成本。样本已参与方案调整，数值属于开发阶段配对消融，统计显著性尚未获得。
 
 本文按实验先后保留设计变化及失败结果。下方“当前方法与论文定位”描述目前有效的配置，后续初始假设、Mermaid 图及历史结果按时间保留。docs/figures/constraint_spatial_memory 的 PNG、SVG 和 PDF 已同步当前配置，展示复核结果触发的检索、视角条件证据和数据集读取适配。
@@ -403,3 +405,11 @@ SatNav 跟进中出现 alternative_candidates 字段别名，模型使用相同�
 SatNav 首轮四十条跟进已完成，为 off 15/40、review_independent 17/40，新增三条、丢失一条，请求 420→459，输入 token 2637812→3248185，平均终点距离 115.55385m→115.53524m。模块有一次字段别名接口失败，修复版本正在重放。AVDN 修复版本保持 8/40→7/40 与 6/40→5/40，模块接口失败降为零，请求 343、输入 token 2116399。空约束回退让此前失败轨迹继续运行，未改变本批成功集合。
 
 追加 review_evidence 作为语言约束移除消融，保持复核触发和空间记忆的更新、检索、复核读取策略，取消语言提取调用及约束上下文。实际栅格回归验证了启用前上下文和图像一致，以及启用后的空间上下文和语言约束缺省，八项指令记忆测试通过。avdn_review_evidence_development20 与 frozen40_review_evidence_20261115/avdn 分别复用二十条开发和四十条跟进样本，均使用各自 off 的共同前缀。该消融用于判断语言约束在当前方案中的实际贡献。
+
+## 完整 AVDN 与分层 SatNav 评估
+
+2026-11-13 按用户要求冻结新实验。AVDN 全部 432 条包含此前用于 memory 开发的条目，元数据记录其归属，初始化复用历史公开输入并由全部变体共享。SatNav 按官方 difficulty_level 0、1、2、3 各抽取 25 条，共 100 条，跨层轨迹去重，val_seen 和 val_unseen 各 50 条。seen 各级配额为 13、13、12、12，unseen 为 12、12、13、13。难度标签用于抽样及离线分组统计，导航输入保留公开指令、初始位姿与栅格标定。SatNav 的初始化和语义规划均重新调用 qwen3.7-flash。
+
+AVDN 比较 off、history_evidence、review_evidence，检验空间记忆及复核触发条件。SatNav 比较 off、history_independent、review_evidence、review_independent，检验复核触发与数据集读取适配。每个数据集划分两个互斥运行分片，各变体在同一分片按顺序运行，模块匹配该分片 off 请求日志的严格共同前缀，输入首次变化后实时调用。策略及运行时代码在开始推理前冻结。
+
+tests/evidence_memory_prepare_full.py 冻结样本、配额、来源和分片清单，tests/evidence_memory_full_run.py 调用既有初始化、规划、导航与评估入口。聚合检查完整 ID 分区、每组公共输入、模型与运行时版本，汇总全样本配对统计及 SatNav 各难度和 seen/unseen 分组。新增两项回归验证分片计数、缺失距离、重复 ID 和混合运行时的处理，均通过。
