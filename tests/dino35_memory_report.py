@@ -43,6 +43,12 @@ def report(root):
                         continue
                     request = load(path)
                     mode = request['context']['mode']
+                    assert mode in ('decision', 'review')
+                    if mode == 'review':
+                        assert 'execution_memory' not in request['context']
+                        assert 'visual_memory_contract' not in request['context']
+                        assert all(view.get('source') != 'memory_map'
+                                   for view in request['context'].get('views', []))
                     assert request['model'] == ('qwen3.5-flash' if mode == 'decision' else 'qwen3.8-flash')
                     assert request['status'] != 'pending'
                     cost['requests'] += 1
