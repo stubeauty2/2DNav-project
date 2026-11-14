@@ -65,7 +65,8 @@ def report(root):
     assert len(runtime_hashes) == 1
     assert all(value == public_inputs['baseline'] for value in public_inputs.values())
     comparisons = {}
-    for before, after in [('baseline','repaired'), ('repaired','map'), ('repaired','review_map'), ('map','review_map')]:
+    pairs = protocol.get('comparisons', [('baseline','repaired'), ('repaired','map'), ('repaired','review_map'), ('map','review_map')])
+    for before, after in pairs:
         gained = [i for i in expected if (evaluations[before][i].get('iou') or 0)<=.4 and (evaluations[after][i].get('iou') or 0)>.4]
         lost = [i for i in expected if (evaluations[before][i].get('iou') or 0)>.4 and (evaluations[after][i].get('iou') or 0)<=.4]
         n = len(gained)+len(lost)
