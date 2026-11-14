@@ -2,6 +2,8 @@
 
 ## 状态
 
+2026-11-14 后续全量开发消融已完成。新增 review_decision_only 将空间记忆限定为决策读取，复核使用原相机证据与基础上下文。AVDN 全部 432 条上，IoU > 0.3 为基线 80、新版本 82，IoU > 0.4 为 60、63，平均 IoU 为 0.122451、0.127109。新版本 3371 条请求全部成功，模型均为 qwen3.7-flash。配对提升较小，两个阈值的精确 McNemar p 为 0.753906、0.507813，统计显著性尚未获得。本轮使用已查看的全集迭代，属于开发结果。以下先前状态与结果按时间保留。
+
 完整评估已在 out/evidence_memory_full_v1_20261113 完成，共 1696 次轨迹运行。AVDN 使用 datasets/FULL/test_unseen_full_data.json 的全部 432 条，SatNav 使用官方 LandmarkSet 难度 0–3 分层抽取的 100 条，每级 25 条，seen/unseen 各 50 条，排除此前选中过的 450 条轨迹。完整方案在 AVDN 的 IoU > 0.3 成功数为 80→73，在 SatNav 为 43→44。本轮未复现四十条开发样本上的稳定增益，详细消融、成本和分层表见文末“完整 AVDN 与分层 SatNav 评估”。
 
 当前代码位于 codex/spatial-evidence-memory，新增模型调用统一使用 qwen3.7-flash。评估的完整配置为 AVDN review_evidence 与 SatNav review_independent，均在最终目标复核返回 reject 或 uncertain 后启用空间记忆读取。此前各四十条开发跟进样本上，AVDN 的 IoU > 0.3 成功数为 8→9，IoU > 0.4 为 6→7，SatNav 的停止成功数为 15→17。这些小样本已参与方案调整，其历史结果继续保留。
@@ -469,3 +471,24 @@ SatNav 一条、AVDN 三条轨迹曾因 SSL/连接错误终止，已保留原始
 全部 16868 条最终导航请求日志的模型均为 qwen3.7-flash。每组样本 ID、公共输入指纹、运行时版本和模型一致性检查通过。AVDN 初始化复用共享历史缓存，432 条中有 86 条此前曾选入 memory 开发样本，另外 346 条此前未选入。SatNav 本轮初始化与语义规划重新调用 Flash，100 条样本排除了此前选过的轨迹。测试集和这轮结果已被查看，其后续用途需体现这一实验时间顺序。
 
 结果保存在 out/evidence_memory_full_v1_20261113。summary.json 汇总配对成功数，各数据集 off_vs_*.json 包含成本及连续指标，satnav/stratified_results.json 包含全部难度与 seen/unseen 组合，component_comparisons.json 记录模块间配对差异，completion_audit.json 记录终止状态与模型检查。两个 sample_manifest.json 固定逐条样本及来源，selection_protocol.json 固定抽样协议。聚合可用 `python -B tests/evidence_memory_full_run.py out/evidence_memory_full_v1_20261113 --aggregate-only` 复现。完成后重新运行五个记忆与报告测试模块，共 21 项通过。原始两个分支引用经再次核对保持原提交。
+
+
+## 决策专用空间记忆的全量消融
+
+逐条检查上一轮 AVDN 丢失的七条成功轨迹发现，五条持续重复 reject/uncertain 至轮数上限，一条出现 42 次无效动作耗尽请求预算，一条最终框偏移。部分复核理由直接引用历史 rejected_in_similar_view，另有复核把历史轨迹解释为指令的空间约束。历史判断进入复核后可能强化原拒绝，这一机制由日志支持，具体因果作用通过读取范围消融检验。SatNav 的共享空间证据为 38/100，角色适配为 44/100，也提示复核上下文需要单独验证。
+
+新增 review_decision_only 保留实体证据写入、地图构建、复核失败触发及决策检索，在 review 请求中关闭新增空间地图与证据读取。相机复核沿用原有输入及确认规则。实现位于 AVDN/navigation.py，命令行入口 AVDN/agent/cli.py 已支持。实际栅格测试验证触发前输入一致、触发后决策读取地图及同候选复核输入与 off 一致，八项测试通过。未修改成功阈值或增加预算。
+
+2026-11-14 冻结代码 af51ea3，分别运行 off、review_evidence、review_decision_only 全部 432 条，共 1296 次轨迹运行。两分片公共输入及运行时哈希一致，模型均为 qwen3.7-flash。基线完整重放 3260 次请求，原模块重放 4109 次并实际调用八次，新版本重放 1809 次共同前缀。基线和原模块的逐条 IoU 与上一轮完全一致。
+
+| 配置 | IoU > 0.3 | IoU > 0.4 | 平均 IoU | 逻辑请求 | 输入 token |
+| --- | --- | --- | --- | --- | --- |
+| off | 80/432，18.52% | 60/432，13.89% | 0.122451 | 3260 | 17207530 |
+| review_evidence | 73/432，16.90% | 56/432，12.96% | 0.113027 | 4117 | 28044392 |
+| review_decision_only | 82/432，18.98% | 63/432，14.58% | 0.127109 | 3371 | 19940443 |
+
+新版本相对基线在两个阈值下分别新增六条、丢失四条，以及新增六条、丢失三条。成功率提高 0.46、0.69 个百分点。双侧精确 McNemar p 分别为 0.753906、0.507813。逻辑请求增加 3.40%，输入 token 增加 15.88%，包含无新增计费的重放。新版本最终接口失败零条，基线和原模块各一条。全部最终请求状态均为 ok。本轮观察到了全量开发样本上的小幅提升，仍缺少统计显著及独立泛化证据。
+
+原模块 step_limit 为 96 条，新版本为 56 条，与减少重复复核的假设一致。模型的确认次数本身不等于真实成功，表中成功数全部来自相同离线评估器。此次选用决策专用读取的修改集中于历史证据反馈路径，原 navAgent 和 navAgent-SatNav 分支保持原提交。
+
+本轮结果位于 out/evidence_memory_decision_only_full_20261114/avdn，summary.json 保存全量配对指标和成本，completion_audit.json 保存模型、请求状态及完整样本检查，各 shard 的 off_vs_review_decision_only.json 保存可复算的分片报告。运行脚本为 tests/evidence_memory_decision_full_run.py。AVDN 共享历史初始化及此前开发样本重叠继续适用，新版本尚未重新运行 SatNav。
