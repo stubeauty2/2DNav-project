@@ -1,0 +1,79 @@
+"""Audit complete full-split ablations using benchmark IoU strictly above 0.4."""
+import argparse
+from collections import Counter
+import json
+from math import comb
+from pathlib import Path
+
+
+def load(path):
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def report(root):
+    protocol = load(root / 'protocol.json')
+    expected = {x['episode_id'] for x in load(root / 'baseline_audit.json')['rows']}
+    assert len(expected) == 432
+    variants = {}
+    evaluations = {}
+    runtime_hashes = set()
+    public_inputs = {}
+    for variant in protocol['variants']:
+        rows = {}
+        inputs = {}
+        cost = Counter()
+        terminations = Counter()
+        for index in range(protocol['shards']):
+            folder = root / f'shard_{index}' / variant
+            manifest = load(folder / 'run_manifest.json')
+            runtime_hashes.add(manifest['runtime_sha256'])
+            assert manifest['decision_model'] == 'qwen3.5-flash'
+            assert manifest['review_model'] == 'qwen3.8-flash'
+            for row in load(folder / 'evaluation.json')['rows']:
+                ident = row['episode_id']
+                assert ident not in rows
+                rows[ident] = row
+                directory = folder / 'episodes' / ident
+                result = load(directory / 'result.json')
+                assert result['completed']
+                inputs[ident] = result['input_sha256']
+                terminations[result['termination']] += 1
+                for path in (directory / 'requests').glob('*.json'):
+                    if not path.stem.isdigit():
+                        continue
+                    request = load(path)
+                    mode = request['context']['mode']
+                    assert request['model'] == ('qwen3.5-flash' if mode == 'decision' else 'qwen3.8-flash')
+                    assert request['status'] != 'pending'
+                    cost['requests'] += 1
+                    cost['replayed' if request.get('prefix_replayed') else 'online_attempts'] += 1
+                    cost[request['status']] += 1
+                    usage = request.get('response', {}).get('usage') or {}
+                    cost['input_tokens'] += usage.get('input_tokens', 0)
+                    cost['output_tokens'] += usage.get('output_tokens', 0)
+        assert set(rows) == expected
+        public_inputs[variant] = inputs
+        evaluations[variant] = rows
+        successes = sum((row.get('iou') or 0) > .4 for row in rows.values())
+        variants[variant] = dict(count=len(rows), successes=successes, success_rate=successes/len(rows),
+            mean_iou=sum(row.get('iou') or 0 for row in rows.values())/len(rows),
+            costs=dict(cost), terminations=dict(terminations))
+    assert len(runtime_hashes) == 1
+    assert all(value == public_inputs['baseline'] for value in public_inputs.values())
+    comparisons = {}
+    for before, after in [('baseline','repaired'), ('repaired','map'), ('repaired','review_map'), ('map','review_map')]:
+        gained = [i for i in expected if (evaluations[before][i].get('iou') or 0)<=.4 and (evaluations[after][i].get('iou') or 0)>.4]
+        lost = [i for i in expected if (evaluations[before][i].get('iou') or 0)>.4 and (evaluations[after][i].get('iou') or 0)<=.4]
+        n = len(gained)+len(lost)
+        p = min(1., 2*sum(comb(n,k) for k in range(min(len(gained),len(lost))+1))/2**n)
+        comparisons[before+'_vs_'+after] = dict(gained=sorted(gained), lost=sorted(lost), exact_mcnemar_p=p)
+    result = dict(complete=True, threshold='IoU > 0.4', variants=variants, comparisons=comparisons,
+                  runtime_hashes=list(runtime_hashes), scope=protocol['scope'])
+    (root/'summary.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
+    return result
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('root', type=Path)
+    print(json.dumps(report(parser.parse_args().root), indent=2))

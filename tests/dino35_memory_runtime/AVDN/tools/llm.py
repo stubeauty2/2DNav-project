@@ -12,6 +12,22 @@ from ..config import MAX_REQUESTS, MAX_OUTPUT_TOKENS, ENABLE_THINKING
 class Halt(RuntimeError):
     pass
 
+
+def same_image_assets(current, historical):
+    if len(current) != len(historical):
+        return False
+    from PIL import Image
+    for now, before in zip(current, historical):
+        if now['sha256'] == before['sha256']:
+            continue
+        source = Path(before['image_path'])
+        if not source.exists() or hashlib.sha256(source.read_bytes()).hexdigest() != before['sha256']:
+            return False
+        with Image.open(now['image_path']) as a, Image.open(source) as b:
+            if a.size != b.size or a.convert('RGB').tobytes() != b.convert('RGB').tobytes():
+                return False
+    return True
+
 class AgentBudget(RequestBudget):
     def reserve(self, model, messages, max_tokens):
         # Parent reserves 1024/image; add 3072 conservative tokens for each 768 image.
@@ -107,7 +123,7 @@ class Model:
                     and source.get('max_tokens') == MAX_OUTPUT_TOKENS
                     and source.get('temperature') == 0
                     and source.get('response_format') == {'type': 'json_object'}
-                    and [a['sha256'] for a in source.get('assets', [])] == [a['sha256'] for a in assets])
+                    and same_image_assets(assets, source.get('assets', [])))
             if same:
                 record = dict(source, signature=signature, context=safe, assets=assets,
                               prefix_replayed=True, prefix_source=str(source_path.resolve()),

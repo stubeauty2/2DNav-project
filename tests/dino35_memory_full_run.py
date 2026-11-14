@@ -14,7 +14,7 @@ RUNTIME = Path(__file__).resolve().parent / 'dino35_memory_runtime'
 sys.path.insert(0, str(RUNTIME))
 from AVDN.agent.io import load_json, save_json, read_jsonl, write_jsonl, digest
 
-ROOT = Path('out/dino35_context_memory_full_20261114')
+ROOT = Path('out/dino35_context_memory_full_v2_20261114')
 SOURCE = Path('out/21_avdn213_decision35/20261103/avdn')
 VARIANTS = ('baseline', 'repaired', 'map', 'review_map')
 
@@ -69,6 +69,13 @@ def worker(index):
                     normalize_review=variant != 'baseline')
                 result = agent.run()
                 print(variant, ident, result['termination'], flush=True)
+                if result['termination'] == 'interface_error':
+                    failures = [p.name for p in (output / 'requests').glob('*.json')
+                                if load_json(p).get('status') == 'api_error']
+                    if failures:
+                        save_json(shard / 'status.json', dict(stage='transport_failure',
+                                  variant=variant, episode_id=ident, requests=failures))
+                        raise RuntimeError('Transport failure requires recovery')
             finally:
                 env.close()
         evaluate(folder)
