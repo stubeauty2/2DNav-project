@@ -46,11 +46,15 @@ def report(root):
                     assert request['model'] == ('qwen3.5-flash' if mode == 'decision' else 'qwen3.8-flash')
                     assert request['status'] != 'pending'
                     cost['requests'] += 1
-                    cost['replayed' if request.get('prefix_replayed') else 'online_attempts'] += 1
+                    replayed = bool(request.get('prefix_replayed'))
+                    cost['replayed' if replayed else 'online_attempts'] += 1
                     cost[request['status']] += 1
                     usage = request.get('response', {}).get('usage') or {}
                     cost['input_tokens'] += usage.get('input_tokens', 0)
                     cost['output_tokens'] += usage.get('output_tokens', 0)
+                    token_source = 'replayed' if replayed else 'online'
+                    cost[token_source + '_input_tokens'] += usage.get('input_tokens', 0)
+                    cost[token_source + '_output_tokens'] += usage.get('output_tokens', 0)
         assert set(rows) == expected
         public_inputs[variant] = inputs
         evaluations[variant] = rows
@@ -67,8 +71,18 @@ def report(root):
         n = len(gained)+len(lost)
         p = min(1., 2*sum(comb(n,k) for k in range(min(len(gained),len(lost))+1))/2**n)
         comparisons[before+'_vs_'+after] = dict(gained=sorted(gained), lost=sorted(lost), exact_mcnemar_p=p)
+    recoveries = []
+    for directory in sorted(root.glob('shard_*/transport_recovery_*/*')):
+        requests = [path for path in directory.glob('*.json') if path.stem.isdigit()]
+        recoveries.append(dict(directory=str(directory.relative_to(root)),
+                               archived_attempts=len(requests),
+                               statuses=dict(Counter(load(path)['status'] for path in requests))))
     result = dict(complete=True, threshold='IoU > 0.4', variants=variants, comparisons=comparisons,
-                  runtime_hashes=list(runtime_hashes), scope=protocol['scope'])
+                  runtime_hashes=list(runtime_hashes), scope=protocol['scope'],
+                  reproduction='Historical response replay for identical inputs, online calls after divergence',
+                  transport_recoveries=recoveries,
+                  cost_note='Replayed token usage is historical. Online token usage covers returned usage only. '
+                            'Archived transport attempts are listed separately and have unknown billed usage.')
     (root/'summary.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
     return result
 
