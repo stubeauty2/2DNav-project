@@ -12,7 +12,8 @@ from .config import MAX_ROUNDS, MAX_TOOLS_PER_ROUND
 class Agent:
     def __init__(self, episode, environment, model, sam3, output, max_rounds=MAX_ROUNDS, max_tools=MAX_TOOLS_PER_ROUND, grounders=None, observation_grounder=None, observation_query_mode="full", evidence_memory='off'):
         self.adaptive_instruction = evidence_memory == 'adaptive_instruction'
-        self.review_triggered = evidence_memory in ('review_instruction', 'review_independent', 'review_evidence')
+        self.decision_only_memory = evidence_memory == 'review_decision_only'
+        self.review_triggered = evidence_memory in ('review_instruction', 'review_independent', 'review_evidence', 'review_decision_only')
         self.review_memory_active = False
         self.deferred_instruction = evidence_memory in ('deferred_instruction', 'review_instruction') or self.adaptive_instruction
         self.history_independent = evidence_memory in ('history_independent', 'review_independent')
@@ -21,6 +22,7 @@ class Agent:
                            'history_independent': 'independent_no_write',
                            'review_instruction': 'instruction_graph',
                            'review_evidence': 'history_evidence',
+                           'review_decision_only': 'history_evidence',
                            'review_independent': 'independent_no_write'}.get(evidence_memory, evidence_memory)
         if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence', 'instruction_graph', 'instruction_no_temporal', 'instruction_isolated'):
             raise ValueError('Unknown evidence memory variant')
@@ -92,7 +94,8 @@ class Agent:
 
     def ask(self, mode, views, tools, candidate=None, feedback=None):
         feedback=list(feedback or [])
-        memory_ready = not self.review_triggered or self.review_memory_active
+        memory_ready = (not self.review_triggered or self.review_memory_active) and not (
+            self.decision_only_memory and mode == 'review')
         map_evidence = []
         if self.visual_evidence and not (self.independent_review and mode == 'review'):
             summary = self.evidence_memory.summarize(

@@ -87,7 +87,7 @@ class InstructionMemoryTests(unittest.TestCase):
                 return dict(status='ok', response=dict(text=json.dumps(action)))
 
         captured = {}
-        for variant in ('off', 'review_instruction', 'review_independent', 'review_evidence'):
+        for variant in ('off', 'review_instruction', 'review_independent', 'review_evidence', 'review_decision_only'):
             with self.subTest(variant=variant), tempfile.TemporaryDirectory() as directory:
                 env = Environment(entry['environment'], Path(directory) / 'views')
                 try:
@@ -98,7 +98,7 @@ class InstructionMemoryTests(unittest.TestCase):
                     captured[variant] = model.inputs
                 finally:
                     env.close()
-        for variant in ('review_instruction', 'review_independent', 'review_evidence'):
+        for variant in ('review_instruction', 'review_independent', 'review_evidence', 'review_decision_only'):
             self.assertEqual(captured['off'][:3], captured[variant][:3])
         self.assertEqual(captured['review_instruction'][3][0]['mode'], 'instruction_memory')
         self.assertIn('instruction_constraints', captured['review_instruction'][4][0])
@@ -106,6 +106,8 @@ class InstructionMemoryTests(unittest.TestCase):
         self.assertIn('alternative_candidate_contract', captured['review_independent'][4][0])
         self.assertIn('visual_memory_contract', captured['review_evidence'][3][0])
         self.assertNotIn('instruction_constraints', captured['review_evidence'][3][0])
+        self.assertIn('visual_memory_contract', captured['review_decision_only'][3][0])
+        self.assertEqual(captured['off'][4], captured['review_decision_only'][4])
 
     def test_action_trigger_extracts_memory_before_executing_first_move(self):
         from AVDN.agent.io import read_jsonl
