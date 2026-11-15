@@ -13,7 +13,7 @@ WORKSPACE = Path(__file__).resolve().parents[1]
 RUNTIME = WORKSPACE / 'tests/dino37_memory_runtime'
 SOURCE = WORKSPACE / 'out/22_avdn213_decision37/20261103/avdn'
 RETRY = SOURCE.parent / 'retry_network53_01/avdn'
-ROOT = WORKSPACE / 'out/dino37_candidate_memory_full_20261115'
+ROOT = WORKSPACE / 'out/dino37_candidate_memory_full_v2_20261115'
 VARIANTS = ('baseline', 'candidate_images')
 SHARDS = 4
 sys.path.insert(0, str(RUNTIME))
@@ -50,6 +50,7 @@ def prepare():
         comparisons=[['baseline', 'candidate_images']], threshold='IoU > 0.4',
         scope='Full-split transfer of the selected Qwen3.5 history module to the historical Qwen3.7-Plus baseline',
         reproduction='Historical 99/432 control reproduced with identical-input replay; history calls online after divergence',
+        historical_errors='Replay recorded transient errors in an identical prefix, preserving original feedback and request consumption',
         historical_retry_rule='Replace all 53 listed network failures with their retry outcomes, including failures'))
     for index in range(SHARDS):
         selected = entries[index::SHARDS]
@@ -101,7 +102,8 @@ def worker(index):
             env = Environment(entry['environment'], output / 'views')
             try:
                 model = Model(output / 'requests', budget, 'qwen3.8-flash', os.environ['DASHSCOPE_API_KEY'],
-                    enable_thinking=False, prefix_directory=reference, request_timeout=180, connect_timeout=90)
+                    enable_thinking=False, prefix_directory=reference, replay_historical_errors=True,
+                    request_timeout=180, connect_timeout=90)
                 agent_type = HistoryAgent if variant == 'baseline' else CandidateHistoryAgent
                 options = {} if variant == 'baseline' else dict(retrieve_images=True)
                 agent = agent_type(entry, env, model, sam, output, history_mode='off',
@@ -110,7 +112,8 @@ def worker(index):
                 result = agent.run()
                 print(variant, ident, result['termination'], flush=True)
                 if result['termination'] == 'interface_error':
-                    failures = [p.name for p in (output / 'requests').glob('[0-9]*.json') if load_json(p).get('status') == 'api_error']
+                    failures = [p.name for p in (output / 'requests').glob('[0-9]*.json')
+                                if load_json(p).get('status') == 'api_error' and not load_json(p).get('prefix_replayed')]
                     if failures:
                         save_json(shard / 'status.json', dict(stage='transport_failure', variant=variant,
                                   episode_id=ident, requests=failures))

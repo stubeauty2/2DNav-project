@@ -57,7 +57,7 @@ class Model:
     def __init__(self, directory, budget, model, key, max_requests=MAX_REQUESTS, url=DEFAULT_URL,
                  enable_thinking=ENABLE_THINKING, thinking_budget=1024,
                  decision_prompt=None, review_prompt=None, request_timeout=90, connect_timeout=20,
-                 prefix_directory=None):
+                 prefix_directory=None, replay_historical_errors=False):
         self.directory=Path(directory)
         self.directory.mkdir(parents=True,exist_ok=True)
         self.budget,self.model,self.key,self.url=budget,model,key,url
@@ -73,6 +73,7 @@ class Model:
         self.decision_prompt=SYSTEM if decision_prompt is None else decision_prompt
         self.review_prompt=REVIEW_SYSTEM if review_prompt is None else review_prompt
         self.prefix_directory = Path(prefix_directory) if prefix_directory else None
+        self.replay_historical_errors = replay_historical_errors
         self.prefix_active = (self.prefix_directory is not None
                               and not (self.directory / 'prefix_divergence.json').exists())
 
@@ -115,7 +116,9 @@ class Model:
         if self.prefix_active:
             source_path = self.prefix_directory / path.name
             source = load_json(source_path) if source_path.exists() else {}
-            same = (source.get('status') == 'ok' and source.get('model') == request_model
+            replayable = source.get('status') == 'ok' or (
+                self.replay_historical_errors and source.get('status') == 'api_error')
+            same = (replayable and source.get('model') == request_model
                     and source.get('system_prompt') == system
                     and digest(source.get('context')) == digest(safe)
                     and source.get('enable_thinking') == self.enable_thinking
@@ -131,7 +134,8 @@ class Model:
                               reservation=None, reservation_cny=0,
                               budget_path=str(self.budget.path.resolve()))
                 save_json(path, record)
-                self.successful_views.update(v['view_id'] for v in views)
+                if record['status'] == 'ok':
+                    self.successful_views.update(v['view_id'] for v in views)
                 return record
             self.prefix_active = False
             save_json(self.directory / 'prefix_divergence.json', dict(

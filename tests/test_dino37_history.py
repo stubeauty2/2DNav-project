@@ -41,6 +41,33 @@ class ScriptedModel:
 
 
 class HistoryTests(unittest.TestCase):
+    def test_historical_error_replay_preserves_feedback_and_view_delivery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / 'view.png'
+            Image.new('RGB', (2, 2)).save(path)
+            view = dict(view_id='v0', source='main', image_path=str(path), image_up_heading_deg=0)
+            context = dict(mode='decision', memory=dict(confirmed_auxiliary=[]))
+            source = Model(root / 'source', AgentBudget(root / 'original_budget.json', None, save_json),
+                           'qwen3.8-flash', 'test-key', enable_thinking=False)
+            with patch('AVDN.tools.llm.call_model', side_effect=[dict(status=503, text='unavailable'),
+                    dict(status=200, text='{}', usage=dict(input_tokens=1, output_tokens=1))]):
+                source.request(context, [view])
+                source.request(context, [view])
+            replay = Model(root / 'replay', AgentBudget(root / 'replay_budget.json', None, save_json),
+                           'qwen3.8-flash', 'test-key', enable_thinking=False,
+                           prefix_directory=root / 'source', replay_historical_errors=True)
+            with patch('AVDN.tools.llm.call_model') as call:
+                first = replay.request(context, [view])
+                self.assertEqual(first['status'], 'api_error')
+                self.assertTrue(first['prefix_replayed'])
+                self.assertEqual(replay.successful_views, set())
+                second = replay.request(context, [view])
+                self.assertEqual(second['status'], 'ok')
+                self.assertEqual(replay.successful_views, {'v0'})
+                self.assertEqual(replay.cursor, 2)
+                call.assert_not_called()
+
     def test_historical_model_roles(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

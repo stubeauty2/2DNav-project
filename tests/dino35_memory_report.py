@@ -66,6 +66,7 @@ def report(root, selected_variants=None):
                     cost['input_tokens'] += usage.get('input_tokens', 0)
                     cost['output_tokens'] += usage.get('output_tokens', 0)
                     token_source = 'replayed' if replayed else 'online'
+                    cost[token_source + '_' + request['status']] += 1
                     cost[token_source + '_input_tokens'] += usage.get('input_tokens', 0)
                     cost[token_source + '_output_tokens'] += usage.get('output_tokens', 0)
         assert set(rows) == expected
