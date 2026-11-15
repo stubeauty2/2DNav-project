@@ -546,6 +546,8 @@ review_map 相对基线新增成功六条、丢失成功五条，净增一条，
 
 ### SatNav 历史适配消融启动，2026-11-15
 
+完整基线的触发机会审计保存在各实验目录的 `*_history_activation_audit.json`，入口为 `tests/history_activation_audit.py`。AVDN 全部 432 条中，146 条失败轨迹在没有任何 reject/uncertain 复核的情况下以 confirmed_final 结束，另有 48 条失败轨迹在没有负面复核的情况下达到限制或放弃。SatNav 全部 100 条中，对应数量为 23 条确认错误和 2 条达到轮数上限。该计数涵盖所有目标角色的复核，仅描述已有轨迹中的触发机会。依赖负面复核的历史机制无法在这些轨迹中首次触发。路线延迟等其他触发机制需要另行核验。本轮完成后将结合逐条配对结果分析触发覆盖与触发后的候选选择问题。
+
 隔离运行时 `tests/satnav_history_runtime` 保留 SatNav 分支的路线推进、搜索先验和实际停止控制，增加决策侧历史模块。四组为 off、direct_map、route_map、candidate_images。direct_map 在最终候选未完成时启用已观测 RGB 地图。route_map 在实际复核拒绝或不确定后启用，并按路线阶段约束解释，在前缀接近阶段及停止姿态决策时关闭。candidate_images 检索同一阶段的最终目标候选证据，最多补充两张已交付历史视图。历史地图为只读输入，动作仍使用相机视图坐标，复核模型保持原输入。
 
 运行入口为 `tests/satnav_history_full_run.py`，结果目录为 `out/satnav_history_full_20261115`。复用模型比较的固定 LandmarkSet 100 条及共享初始化、语义计划和训练文本先验，主决策为 qwen3.7-plus，复核为 qwen3.8-max。相同输入前缀复用历史响应，发生分歧后在线调用。off 对照将逐条核验上轮的成功标签和停止距离。汇总入口 `tests/satnav_history_report.py` 核验全部 100 条、模型角色、共享输入、复核隔离、各组配对变化，并区分在线与复用请求成本。
