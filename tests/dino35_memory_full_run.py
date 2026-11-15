@@ -23,6 +23,7 @@ EXECUTION_SUITE = False
 def worker(index):
     from AVDN.history_agent import HistoryAgent
     from AVDN.execution_memory import ExecutionMemoryAgent
+    from AVDN.candidate_history import CandidateHistoryAgent
     from AVDN.tools.views import Environment
     from AVDN.tools.llm import Model, AgentBudget
     from AVDN.tools.sam3 import SAM3
@@ -70,11 +71,15 @@ def worker(index):
                               os.environ['DASHSCOPE_API_KEY'], enable_thinking=False,
                               prefix_directory=reference, request_timeout=180, connect_timeout=90)
                 agent_type = ExecutionMemoryAgent if variant in ('execution', 'execution_map') else HistoryAgent
+                options = {}
+                if variant in ('candidate_entities', 'candidate_images'):
+                    agent_type = CandidateHistoryAgent
+                    options['retrieve_images'] = variant == 'candidate_images'
                 history_mode = 'review_map' if variant == 'execution_map' else variant
                 agent = agent_type(entry, env, model, sam, output,
                     grounders=dict(dino=dino, locate_anything=LocateAnything(None)),
                     observation_grounder='dino', history_mode=history_mode if history_mode in ('map', 'review_map') else 'off',
-                    normalize_review=variant != 'baseline')
+                    normalize_review=variant != 'baseline', **options)
                 result = agent.run()
                 print(variant, ident, result['termination'], flush=True)
                 if result['termination'] == 'interface_error':
@@ -95,12 +100,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--prepare', action='store_true')
     parser.add_argument('--worker', type=int)
-    parser.add_argument('--suite', choices=('map', 'execution'), default='map')
+    parser.add_argument('--suite', choices=('map', 'execution', 'candidate'), default='map')
     args = parser.parse_args()
-    EXECUTION_SUITE = args.suite == 'execution'
+    EXECUTION_SUITE = args.suite != 'map'
     if EXECUTION_SUITE:
         ROOT = Path('out/dino35_execution_memory_full_20261114')
         VARIANTS = ('baseline', 'review_map', 'execution', 'execution_map')
+    if args.suite == 'candidate':
+        ROOT = Path('out/dino35_candidate_memory_full_20261115')
+        VARIANTS = ('baseline', 'review_map', 'candidate_entities', 'candidate_images')
     if args.prepare:
         entries = read_jsonl(SOURCE / 'episodes.jsonl')
         truth = {x['episode_id']: x for x in read_jsonl(SOURCE / 'evaluator_only.jsonl')}
@@ -124,6 +132,10 @@ def main():
                         ['review_map', 'execution_map'], ['execution', 'execution_map'], ['baseline', 'execution_map']]
                        if EXECUTION_SUITE else [['baseline', 'repaired'], ['repaired', 'map'],
                                                ['repaired', 'review_map'], ['map', 'review_map']])
+        if args.suite == 'candidate':
+            comparisons = [['baseline', 'review_map'], ['baseline', 'candidate_entities'],
+                           ['baseline', 'candidate_images'], ['candidate_entities', 'candidate_images'],
+                           ['review_map', 'candidate_images']]
         save_json(ROOT / 'protocol.json', dict(variants=VARIANTS, count=432, shards=2,
                   comparisons=comparisons, threshold='IoU > 0.4',
                   scope='Full-split development ablation after historical result inspection',
