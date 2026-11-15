@@ -1,6 +1,24 @@
 # 复核条件化空间证据记忆与实验记录
 
-## 状态
+## 最新全集结果与重复验证
+
+本轮在用户指定的 qwen3.5-flash 决策、qwen3.8-flash 复核、DINO 历史版本上完成 AVDN 全部 432 条消融及一次重新在线运行基线的全集配对重复。最终选择 candidate_images。SatNav 使用 navAgent-SatNav 分支的 qwen3.7-plus 决策、qwen3.8-max 复核、SAM3 基线，固定 LandmarkSet 难度 0–3 各 25 条、seen/unseen 各 50 条，共 100 条，完成四组消融，最终选择 direct_map。
+
+| 完整配对实验 | 基线成功 | 历史模块成功 | 新增 / 丢失 | 成功率变化 |
+| --- | --- | --- | --- | --- |
+| AVDN 首轮，432 条 | 80，18.52% | 84，19.44% | 7 / 3 | +0.93 个百分点 |
+| AVDN 新在线基线重复，432 条 | 71，16.44% | 77，17.82% | 10 / 4 | +1.39 个百分点 |
+| SatNav 分层 100 条 | 47，47% | 51，51% | 4 / 0 | +4 个百分点 |
+
+AVDN 严格采用 IoU > 0.4，SatNav 采用确认停止且距离目标不超过 30 米。AVDN 两次完整配对均取得超过此前一条的增益，平均每轮净增五条。两轮基线存在在线响应波动，逐条核查确认代码、公开输入和首次模型输入一致。配对检验 p 分别为 0.34375、0.179565；SatNav 为 0.125。当前证据显示两次 AVDN 全集重复中的同向总体增益，统计显著性和独立数据上的泛化仍待验证。两轮只有一条轨迹都获得改善，个体轨迹收益仍有波动。这些样本已参与开发，历史初始化在重复实验中固定。
+
+AVDN 模块将已复核候选关联为实体，保存原始视图、观测范围、结论和理由。在决策时按观测条件、冲突状态和距离检索最多六个实体，并提供最多两张已交付的历史原图及其原始几何。SatNav 模块将已观测 RGB 和执行轨迹构成朝北地图，在最终候选尚未完成时启用，覆盖路线接近阶段和实际复核失败后的决策。地图为只读输入，实际行动与停止继续遵循相机坐标及原路线控制。两种最终配置都保持复核输入隔离，并只使用公开指令、已观测图像和执行反馈。
+
+实现分别位于 `tests/dino35_memory_runtime/AVDN/candidate_history.py`、`tests/dino35_memory_runtime/AVDN/tools/evidence_memory.py` 和 `tests/satnav_history_runtime/SatNav/history_navigation.py`。运行入口为 `tests/dino35_memory_full_run.py --suite candidate`、`--suite replication` 及 `tests/satnav_history_full_run.py`。原始实验目录保留全部请求与代码快照，已有完成轨迹会跳过。汇总入口为 `tests/dino35_memory_report.py` 和 `tests/satnav_history_report.py`，完整结果位于 `out/dino35_candidate_memory_full_20261115/summary.json`、`out/dino35_candidate_memory_replication_20261115/summary.json` 和 `out/satnav_history_full_20261115/summary.json`。跨轮逐轨迹核查位于重复实验目录的 `replication_comparison.json`。
+
+重复实验基线的 5644 次请求全部在线调用。模块组共 6063 次请求，其中 2825 次复用本轮基线的一致输入前缀、3238 次在线调用，均为 ok。全部 432 条轨迹诊断显示，无效动作从 2913 次增至 3529 次，请求耗尽从 57 条增至 71 条，成功率提升伴随执行成本增加。完整配对改变及复核文本保存在 `trace_comparison_baseline_vs_candidate_images.json`。最终回归覆盖真实影像下的记忆触发、复核隔离、SatNav 实际停止一致性、路线阶段选择和完整组汇总，五项检查通过。
+
+## 历史状态
 
 2026-11-14 用户明确最终评判统一使用 IoU > 0.4。后续方案选择、成功率及提升结论均使用此阈值。下文既有 IoU > 0.3 数值作为历史实验记录保留。
 
@@ -12,9 +30,9 @@
 
 当前代码位于 codex/spatial-evidence-memory，新增模型调用统一使用 qwen3.7-flash。评估的完整配置为 AVDN review_evidence 与 SatNav review_independent，均在最终目标复核返回 reject 或 uncertain 后启用空间记忆读取。此前各四十条开发跟进样本上，AVDN 的 IoU > 0.3 成功数为 8→9，IoU > 0.4 为 6→7，SatNav 的停止成功数为 15→17。这些小样本已参与方案调整，其历史结果继续保留。
 
-本文按实验先后保留设计变化及失败结果。下方“当前方法与论文定位”描述目前有效的配置，后续初始假设、Mermaid 图及历史结果按时间保留。docs/figures/constraint_spatial_memory 的 PNG、SVG 和 PDF 已同步当前配置，展示复核结果触发的检索、视角条件证据和数据集读取适配。
+本文按实验先后保留设计变化及失败结果。下方“早期方法与论文定位”及 docs/figures/constraint_spatial_memory 的图件对应此前 qwen3.7-flash 试验。本轮实现与结论汇总于顶部“最新全集结果与重复验证”，其余初始假设、Mermaid 图及历史结果按时间保留。
 
-## 当前方法与论文定位
+## 早期方法与论文定位
 
 原始 navAgent 中 memory 是包含 visits、confirmed_auxiliary、candidates、recent_decisions 的字典，recent_decisions 保留最近三次动作。决策读取这些结构化历史，模型传输层将复核的基础 memory 压缩为 confirmed_auxiliary。SatNav 继承该基础 Agent，并增加语言路线和停止控制相关上下文。
 
