@@ -18,6 +18,8 @@ ROOT = Path('out/dino35_context_memory_full_v2_20261114')
 SOURCE = Path('out/21_avdn213_decision35/20261103/avdn')
 VARIANTS = ('baseline', 'repaired', 'map', 'review_map')
 EXECUTION_SUITE = False
+REPLICATION_SUITE = False
+SHARDS = 2
 
 
 def worker(index):
@@ -59,7 +61,9 @@ def worker(index):
             output = folder / 'episodes' / ident
             if (output / 'result.json').exists() and load_json(output / 'result.json')['completed']:
                 continue
-            if EXECUTION_SUITE:
+            if REPLICATION_SUITE:
+                reference = None if variant == 'baseline' else shard / 'baseline' / 'episodes' / ident / 'requests'
+            elif EXECUTION_SUITE:
                 prior_variant = 'review_map' if variant in ('review_map', 'execution_map') else 'baseline'
                 reference = Path('out/dino35_context_memory_full_v2_20261114') / f'shard_{index}' / prior_variant / 'episodes' / ident / 'requests'
             else:
@@ -96,11 +100,11 @@ def worker(index):
 
 
 def main():
-    global ROOT, VARIANTS, EXECUTION_SUITE
+    global ROOT, VARIANTS, EXECUTION_SUITE, REPLICATION_SUITE, SHARDS
     parser = argparse.ArgumentParser()
     parser.add_argument('--prepare', action='store_true')
     parser.add_argument('--worker', type=int)
-    parser.add_argument('--suite', choices=('map', 'execution', 'candidate'), default='map')
+    parser.add_argument('--suite', choices=('map', 'execution', 'candidate', 'replication'), default='map')
     args = parser.parse_args()
     EXECUTION_SUITE = args.suite != 'map'
     if EXECUTION_SUITE:
@@ -109,6 +113,13 @@ def main():
     if args.suite == 'candidate':
         ROOT = Path('out/dino35_candidate_memory_full_20261115')
         VARIANTS = ('baseline', 'review_map', 'candidate_entities', 'candidate_images')
+    if args.suite == 'replication':
+        ROOT = Path('out/dino35_candidate_memory_replication_20261115')
+        VARIANTS = ('baseline', 'candidate_images')
+        REPLICATION_SUITE = True
+        SHARDS = 4
+    if args.worker is not None and args.worker not in range(SHARDS):
+        parser.error('Worker index is outside the configured shard range')
     if args.prepare:
         entries = read_jsonl(SOURCE / 'episodes.jsonl')
         truth = {x['episode_id']: x for x in read_jsonl(SOURCE / 'evaluator_only.jsonl')}
@@ -120,9 +131,9 @@ def main():
         assert len(entries) == 432 and {x['episode_id'] for x in entries} == set(truth)
         save_json(ROOT / 'historical_references.json', {
             x['episode_id']: str(Path(x['result_path']).parent / 'requests') for x in audit['rows']})
-        for index in range(2):
+        for index in range(SHARDS):
             shard = ROOT / f'shard_{index}'
-            selected = entries[index::2]
+            selected = entries[index::SHARDS]
             for variant in VARIANTS:
                 folder = shard / variant
                 folder.mkdir(parents=True, exist_ok=False)
@@ -136,9 +147,14 @@ def main():
             comparisons = [['baseline', 'review_map'], ['baseline', 'candidate_entities'],
                            ['baseline', 'candidate_images'], ['candidate_entities', 'candidate_images'],
                            ['review_map', 'candidate_images']]
-        save_json(ROOT / 'protocol.json', dict(variants=VARIANTS, count=432, shards=2,
+        if REPLICATION_SUITE:
+            comparisons = [['baseline', 'candidate_images']]
+        scope = ('Full-split independent repeat with fresh online baseline and identical-prefix paired memory run; '
+                 'historical public inputs and initialization held fixed'
+                 if REPLICATION_SUITE else 'Full-split development ablation after historical result inspection')
+        save_json(ROOT / 'protocol.json', dict(variants=VARIANTS, count=432, shards=SHARDS,
                   comparisons=comparisons, threshold='IoU > 0.4',
-                  scope='Full-split development ablation after historical result inspection',
+                  scope=scope,
                   suite=args.suite))
         return
     if not os.environ.get('DASHSCOPE_API_KEY'):
@@ -153,8 +169,8 @@ def main():
             subprocess.run([sys.executable, '-B', __file__, '--suite', args.suite, '--worker', str(index)],
                            stdout=log, stderr=subprocess.STDOUT, check=True)
         print('completed', index, flush=True)
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        list(executor.map(launch, range(2)))
+    with ThreadPoolExecutor(max_workers=SHARDS) as executor:
+        list(executor.map(launch, range(SHARDS)))
 
 
 if __name__ == '__main__':

@@ -550,6 +550,12 @@ review_map 相对基线新增成功六条、丢失成功五条，净增一条，
 
 该组 6184 次请求中，3248 次为相同输入前缀复用，2936 次为在线调用，全部请求状态为 ok。完整基线与 review_map 对照分别为 80 和 81 条。已完成组的模型角色、输入一致性、复核隔离和全部 432 条覆盖审计保存为 `summary_baseline_review_map_candidate_entities.json`，该文件明确记录整个实验尚未完成。
 
+候选历史图像检索随后完成全部 432 条，成功 84 条，成功率 19.44%，相对基线 80 条提高 0.93 个百分点。新增成功七条、丢失成功三条，精确 McNemar p=0.34375。相对纯候选证据文本组新增九条、丢失六条，净增三条。最终四组为 baseline 80、review_map 81、candidate_entities 81、candidate_images 84。完整 `summary.json` 已通过全部样本、模型角色、输入一致性及复核隔离审计。
+
+图像检索组请求共 6255 次，其中 3248 次复用、3007 次在线调用，全部状态为 ok。无效动作 3725 次，高于基线 3332 次，低于纯文本候选组的 3846 次。完整轨迹比较保存在 `trace_comparison_baseline_vs_candidate_images.json`。本轮增益大于此前净增一条，独立重复的稳定性仍待验证。
+
+已启动 `out/dino35_candidate_memory_replication_20261115` 全集配对重复，入口为 `tests/dino35_memory_full_run.py --suite replication`。固定原始 432 条公开输入及初始化，四个互不重叠分片各 108 条。baseline 的全部决策与复核重新在线调用，candidate_images 仅复用本次新基线的相同输入前缀，分歧后在线调用。重复实验沿用冻结运行时、qwen3.5-flash 决策、qwen3.8-flash 复核、DINO、12 轮和 48 请求上限，并继续严格以 IoU > 0.4 判定。
+
 全部轨迹事件比较显示，无效动作从 3332 次增加至 3846 次，其中地图外移动从 3008 次增加至 3408 次，未知公共地标 ID 从 211 次增加至 273 次。复核次数从 924 次下降至 763 次，请求耗尽轨迹从 63 条增加至 78 条。7 条成功回退中，2 条达到请求上限，5 条以 confirmed_final 结束但 IoU 未达标。完整逐条变化及复核文本保存在 `trace_comparison_baseline_vs_candidate_entities.json`。这些现象提示候选排除后的后续动作与定位范围仍需改进，因果归因需结合后续消融验证。
 
 ### SatNav 历史适配消融启动，2026-11-15
