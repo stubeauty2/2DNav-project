@@ -51,6 +51,7 @@ def report(root, selected_variants=None):
                     mode = request['context']['mode']
                     assert mode in ('decision', 'review')
                     if mode == 'review':
+                        assert 'grounded_history' not in request['context']
                         assert 'candidate_history' not in request['context']
                         assert 'execution_memory' not in request['context']
                         assert 'visual_memory_contract' not in request['context']
