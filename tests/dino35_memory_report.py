@@ -12,6 +12,8 @@ def load(path):
 
 def report(root, selected_variants=None):
     protocol = load(root / 'protocol.json')
+    decision_model = protocol.get('decision_model', 'qwen3.5-flash')
+    review_model = protocol.get('review_model', 'qwen3.8-flash')
     selected_variants = protocol['variants'] if selected_variants is None else selected_variants
     assert 'baseline' in selected_variants
     assert len(set(selected_variants)) == len(selected_variants)
@@ -31,8 +33,8 @@ def report(root, selected_variants=None):
             folder = root / f'shard_{index}' / variant
             manifest = load(folder / 'run_manifest.json')
             runtime_hashes.add(manifest['runtime_sha256'])
-            assert manifest['decision_model'] == 'qwen3.5-flash'
-            assert manifest['review_model'] == 'qwen3.8-flash'
+            assert manifest['decision_model'] == decision_model
+            assert manifest['review_model'] == review_model
             for row in load(folder / 'evaluation.json')['rows']:
                 ident = row['episode_id']
                 assert ident not in rows
@@ -54,7 +56,7 @@ def report(root, selected_variants=None):
                         assert 'visual_memory_contract' not in request['context']
                         assert all(view.get('source') != 'memory_map'
                                    for view in request['context'].get('views', []))
-                    assert request['model'] == ('qwen3.5-flash' if mode == 'decision' else 'qwen3.8-flash')
+                    assert request['model'] == (decision_model if mode == 'decision' else review_model)
                     assert request['status'] != 'pending'
                     cost['requests'] += 1
                     replayed = bool(request.get('prefix_replayed'))
@@ -96,7 +98,7 @@ def report(root, selected_variants=None):
                   pending_variants=[variant for variant in protocol['variants'] if variant not in selected_variants],
                   threshold='IoU > 0.4', variants=variants, comparisons=comparisons,
                   runtime_hashes=list(runtime_hashes), scope=protocol['scope'],
-                  reproduction=('Fresh online baseline; paired history run replays its identical prefix and calls online after divergence'
+                  reproduction=protocol.get('reproduction') or ('Fresh online baseline; paired history run replays its identical prefix and calls online after divergence'
                                 if protocol.get('suite') == 'replication' else
                                 'Historical response replay for identical inputs, online calls after divergence'),
                   transport_recoveries=recoveries,
