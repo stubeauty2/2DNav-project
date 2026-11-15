@@ -70,7 +70,8 @@ def report(root):
                 successes = sum(rows[ident]['success'] for ident in selected)
                 strata[f'{split}/difficulty_{difficulty}'] = dict(
                     count=len(selected), successes=successes, success_rate=successes / len(selected))
-        summaries[model] = dict(successes=sum(row['success'] for row in rows.values()), count=100,
+        successes = sum(row['success'] for row in rows.values())
+        summaries[model] = dict(successes=successes, count=100, success_rate=successes / 100,
                                mean_stop_distance_m=sum(row['stop_distance_m'] for row in rows.values()) / 100,
                                terminations=dict(terminations), costs=dict(costs), strata=strata)
     assert len(runtime_hashes) == 1
