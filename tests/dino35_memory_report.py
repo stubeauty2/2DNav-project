@@ -10,15 +10,19 @@ def load(path):
     return json.loads(path.read_text(encoding='utf-8'))
 
 
-def report(root):
+def report(root, selected_variants=None):
     protocol = load(root / 'protocol.json')
+    selected_variants = protocol['variants'] if selected_variants is None else selected_variants
+    assert 'baseline' in selected_variants
+    assert len(set(selected_variants)) == len(selected_variants)
+    assert set(selected_variants) <= set(protocol['variants'])
     expected = {x['episode_id'] for x in load(root / 'baseline_audit.json')['rows']}
     assert len(expected) == 432
     variants = {}
     evaluations = {}
     runtime_hashes = set()
     public_inputs = {}
-    for variant in protocol['variants']:
+    for variant in selected_variants:
         rows = {}
         inputs = {}
         cost = Counter()
@@ -74,6 +78,8 @@ def report(root):
     comparisons = {}
     pairs = protocol.get('comparisons', [('baseline','repaired'), ('repaired','map'), ('repaired','review_map'), ('map','review_map')])
     for before, after in pairs:
+        if before not in evaluations or after not in evaluations:
+            continue
         gained = [i for i in expected if (evaluations[before][i].get('iou') or 0)<=.4 and (evaluations[after][i].get('iou') or 0)>.4]
         lost = [i for i in expected if (evaluations[before][i].get('iou') or 0)>.4 and (evaluations[after][i].get('iou') or 0)<=.4]
         n = len(gained)+len(lost)
@@ -85,17 +91,23 @@ def report(root):
         recoveries.append(dict(directory=str(directory.relative_to(root)),
                                archived_attempts=len(requests),
                                statuses=dict(Counter(load(path)['status'] for path in requests))))
-    result = dict(complete=True, threshold='IoU > 0.4', variants=variants, comparisons=comparisons,
+    complete = set(selected_variants) == set(protocol['variants'])
+    result = dict(complete=complete, evaluated_cohorts_complete=True,
+                  pending_variants=[variant for variant in protocol['variants'] if variant not in selected_variants],
+                  threshold='IoU > 0.4', variants=variants, comparisons=comparisons,
                   runtime_hashes=list(runtime_hashes), scope=protocol['scope'],
                   reproduction='Historical response replay for identical inputs, online calls after divergence',
                   transport_recoveries=recoveries,
                   cost_note='Replayed token usage is historical. Online token usage covers returned usage only. '
                             'Archived transport attempts are listed separately and have unknown billed usage.')
-    (root/'summary.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
+    filename = 'summary.json' if complete else 'summary_' + '_'.join(selected_variants) + '.json'
+    (root/filename).write_text(json.dumps(result,indent=2),encoding='utf-8')
     return result
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
-    print(json.dumps(report(parser.parse_args().root), indent=2))
+    parser.add_argument('--variants', nargs='+')
+    args = parser.parse_args()
+    print(json.dumps(report(args.root, args.variants), indent=2))
