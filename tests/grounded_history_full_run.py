@@ -12,13 +12,16 @@ import sys
 WORKSPACE = Path(__file__).resolve().parents[1]
 MODEL_VERSION = os.environ.get('HISTORY_DECISION_VERSION', '37')
 assert MODEL_VERSION in ('35', '37')
+EXPERIMENT = os.environ.get('HISTORY_EXPERIMENT', 'grounded')
+assert EXPERIMENT in ('grounded', 'loop')
 DECISION_MODEL = 'qwen3.5-flash' if MODEL_VERSION == '35' else 'qwen3.7-plus'
-RUNTIME = WORKSPACE / f'tests/grounded{MODEL_VERSION}_runtime'
+RUNTIME = WORKSPACE / f'tests/{EXPERIMENT}{MODEL_VERSION}_runtime'
 PREVIOUS = WORKSPACE / ('out/dino35_candidate_memory_full_20261115' if MODEL_VERSION == '35'
                         else 'out/dino37_candidate_memory_full_v2_20261115')
-ROOT = WORKSPACE / f'out/grounded_history{MODEL_VERSION}_full_20261116'
-VARIANTS = ('baseline', 'grounded_history', 'review_history', 'action_history')
-SHARDS = 4
+ROOT = WORKSPACE / f'out/{EXPERIMENT}_history{MODEL_VERSION}_full_20261116'
+VARIANTS = (('baseline', 'grounded_history', 'review_history', 'action_history')
+            if EXPERIMENT == 'grounded' else ('baseline', 'loop_history'))
+SHARDS = 4 if EXPERIMENT == 'grounded' else 2
 sys.path.insert(0, str(RUNTIME))
 from AVDN.agent.io import load_json, save_json, read_jsonl, write_jsonl, digest
 
@@ -59,6 +62,10 @@ def prepare():
 def worker(index):
     from AVDN.history_agent import HistoryAgent
     from AVDN.grounded_history import GroundedHistoryAgent
+    memory_agent = GroundedHistoryAgent
+    if EXPERIMENT == 'loop':
+        from AVDN.loop_history import LoopHistoryAgent
+        memory_agent = LoopHistoryAgent
     from AVDN.tools.views import Environment
     from AVDN.tools.llm import Model, AgentBudget
     from AVDN.tools.sam3 import SAM3
@@ -102,7 +109,7 @@ def worker(index):
                 model = Model(output / 'requests', budget, 'qwen3.8-flash', os.environ['DASHSCOPE_API_KEY'],
                     enable_thinking=False, prefix_directory=reference, replay_historical_errors=True,
                     request_timeout=180, connect_timeout=90)
-                agent_type = HistoryAgent if variant == 'baseline' else GroundedHistoryAgent
+                agent_type = HistoryAgent if variant == 'baseline' else memory_agent
                 options = {} if variant == 'baseline' else dict(
                     remember_reviews=variant != 'action_history',
                     remember_actions=variant != 'review_history')
