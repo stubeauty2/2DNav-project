@@ -43,6 +43,12 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(result['comparisons']['off_vs_route_map']['gained'], ['1'])
             self.assertEqual(result['variants']['off']['costs']['replayed_requests'], 100)
             self.assertEqual(result['variants']['route_map']['costs']['online_requests'], 100)
+            (root / 'summary.json').unlink()
+            selected = report(root, ['off'])
+            self.assertFalse(selected['complete'])
+            self.assertTrue(selected['evaluated_cohorts_complete'])
+            self.assertEqual(selected['pending_variants'], ['route_map'])
+            self.assertFalse((root / 'summary.json').exists())
             path = root / 'shard_0/route_map/episodes/0/requests/000.json'
             write(path, dict(context=dict(mode='review', history_context=dict(phase='numeric_route')),
                              model='qwen3.8-max', status='ok'))

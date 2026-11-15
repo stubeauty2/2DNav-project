@@ -8,8 +8,12 @@ from pathlib import Path
 from satnav_decision_report import load
 
 
-def report(root):
+def report(root, selected_variants=None):
     protocol = load(root / 'protocol.json')
+    selected_variants = protocol['variants'] if selected_variants is None else selected_variants
+    assert 'off' in selected_variants
+    assert len(set(selected_variants)) == len(selected_variants)
+    assert set(selected_variants) <= set(protocol['variants'])
     sample = load(root / 'sample_manifest.json')
     expected = set(sample['episode_ids'])
     metadata = sample['episode_metadata']
@@ -20,7 +24,7 @@ def report(root):
     summaries = {}
     input_hashes = {}
     runtime_hashes = set()
-    for variant in protocol['variants']:
+    for variant in selected_variants:
         rows = {}
         costs = Counter()
         histories = Counter()
@@ -91,22 +95,28 @@ def report(root):
         for key in ('success', 'stop_distance_m'):
             assert reference[ident][key] == rows_by_variant['off'][ident][key], (ident, key)
     comparisons = {}
-    for before, after in combinations(protocol['variants'], 2):
+    for before, after in combinations(selected_variants, 2):
         gained = sorted(i for i in expected if not rows_by_variant[before][i]['success'] and rows_by_variant[after][i]['success'])
         lost = sorted(i for i in expected if rows_by_variant[before][i]['success'] and not rows_by_variant[after][i]['success'])
         count = len(gained) + len(lost)
         p = min(1., 2 * sum(comb(count, k) for k in range(min(len(gained), len(lost)) + 1)) / 2**count)
         comparisons[before + '_vs_' + after] = dict(gained=gained, lost=lost,
             difference_percentage_points=len(gained)-len(lost), exact_mcnemar_p=p)
-    result = dict(complete=True, evaluation=protocol['evaluation'], variants=summaries,
+    complete = set(selected_variants) == set(protocol['variants'])
+    result = dict(complete=complete, evaluated_cohorts_complete=True,
+                  pending_variants=[variant for variant in protocol['variants'] if variant not in selected_variants],
+                  evaluation=protocol['evaluation'], variants=summaries,
                   comparisons=comparisons, baseline_reproduction='All 100 success labels and stopping distances match',
                   runtime_hashes=sorted(runtime_hashes), scope=protocol['scope'],
                   reproduction=protocol['reproduction'])
-    (root / 'summary.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
+    filename = 'summary.json' if complete else 'summary_' + '_'.join(selected_variants) + '.json'
+    (root / filename).write_text(json.dumps(result, indent=2), encoding='utf-8')
     return result
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
-    print(json.dumps(report(parser.parse_args().root), indent=2))
+    parser.add_argument('--variants', nargs='+')
+    args = parser.parse_args()
+    print(json.dumps(report(args.root, args.variants), indent=2))
