@@ -70,7 +70,10 @@ def worker(index):
     from AVDN.agent.evaluate import evaluate
     shard = ROOT / f'shard_{index}'
     references = load_json(ROOT / 'historical_references.json')
-    expected = {row['episode_id']: row for row in load_json(ROOT / 'baseline_audit.json')['rows']}
+    expected = {row['episode_id']: row
+                for path in PREVIOUS.glob('shard_*/baseline/evaluation.json')
+                for row in load_json(path)['rows']}
+    assert len(expected) == 432
     runtime_hash = digest({str(path.relative_to(RUNTIME)): hashlib.sha256(path.read_bytes()).hexdigest()
                            for path in sorted(RUNTIME.rglob('*.py'))})
     sam, dino = SAM3('http://127.0.0.1:8765'), GroundingDINO('http://127.0.0.1:8766')
