@@ -96,7 +96,9 @@ def report(root, selected_variants=None):
                   pending_variants=[variant for variant in protocol['variants'] if variant not in selected_variants],
                   threshold='IoU > 0.4', variants=variants, comparisons=comparisons,
                   runtime_hashes=list(runtime_hashes), scope=protocol['scope'],
-                  reproduction='Historical response replay for identical inputs, online calls after divergence',
+                  reproduction=('Fresh online baseline; paired history run replays its identical prefix and calls online after divergence'
+                                if protocol.get('suite') == 'replication' else
+                                'Historical response replay for identical inputs, online calls after divergence'),
                   transport_recoveries=recoveries,
                   cost_note='Replayed token usage is historical. Online token usage covers returned usage only. '
                             'Archived transport attempts are listed separately and have unknown billed usage.')
