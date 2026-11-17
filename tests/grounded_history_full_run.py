@@ -19,6 +19,10 @@ RUNTIME = WORKSPACE / f'tests/{EXPERIMENT}{MODEL_VERSION}_runtime'
 PREVIOUS = WORKSPACE / ('out/dino35_candidate_memory_full_20261115' if MODEL_VERSION == '35'
                         else 'out/dino37_candidate_memory_full_v2_20261115')
 ROOT = WORKSPACE / f'out/{EXPERIMENT}_history{MODEL_VERSION}_full_20261116'
+REPEAT = os.environ.get('HISTORY_REPEAT') == '1'
+if REPEAT:
+    assert EXPERIMENT == 'unified'
+    ROOT = WORKSPACE / f'out/unified_history{MODEL_VERSION}_repeat_20261117'
 VARIANTS = {
     'grounded': ('baseline', 'grounded_history', 'review_history', 'action_history'),
     'loop': ('baseline', 'loop_history'),
@@ -58,9 +62,11 @@ def prepare():
     save_json(ROOT / 'historical_references.json', references)
     save_json(ROOT / 'protocol.json', dict(variants=VARIANTS, count=432, shards=SHARDS,
         decision_model=DECISION_MODEL, review_model='qwen3.8-flash', observation_grounder='dino',
-        comparisons=[['baseline', variant] for variant in VARIANTS[1:]], threshold='IoU > 0.4',
+        comparisons=[['baseline', variant] for variant in VARIANTS[1:]] + (
+            [['no_history', 'unified_history']] if EXPERIMENT == 'unified' else []), threshold='IoU > 0.4',
         scope='Full-split cross-model shared memory configuration with component ablations',
-        reproduction='Historical control reproduced with identical-input replay; memory calls online after divergence'))
+        reproduction=('Fresh online baseline and whole-module-off runs; whole-module-on replays this baseline until input divergence'
+                      if REPEAT else 'Historical control reproduced with identical-input replay; memory calls online after divergence')))
 
 
 def worker(index):
@@ -114,11 +120,13 @@ def worker(index):
             if (output / 'result.json').exists() and load_json(output / 'result.json')['completed']:
                 continue
             reference = Path(references[ident]) if variant == 'baseline' else shard / 'baseline' / 'episodes' / ident / 'requests'
-            if EXPERIMENT == 'unified' and variant == 'no_history':
+            if EXPERIMENT == 'unified' and variant == 'no_history' and not REPEAT:
                 matches = list((WORKSPACE / f'out/nohistory_history{MODEL_VERSION}_full_20261116').glob(
                     f'shard_*/no_history/episodes/{ident}/requests'))
                 assert len(matches) == 1
                 reference = matches[0]
+            if REPEAT and variant in ('baseline', 'no_history'):
+                reference = None
             env = Environment(entry['environment'], output / 'views')
             try:
                 model = Model(output / 'requests', budget, 'qwen3.8-flash', os.environ['DASHSCOPE_API_KEY'],
@@ -145,7 +153,7 @@ def worker(index):
             finally:
                 env.close()
         evaluate(folder)
-        if variant == 'baseline':
+        if variant == 'baseline' and not REPEAT:
             rows = load_json(folder / 'evaluation.json')['rows']
             assert all(abs((row.get('iou') or 0) - (expected[row['episode_id']]['iou'] or 0)) < 1e-12 for row in rows)
             save_json(shard / 'baseline_reproduction_audit.json', dict(count=len(rows), all_iou_match=True))
