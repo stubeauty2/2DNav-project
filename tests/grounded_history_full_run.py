@@ -13,14 +13,18 @@ WORKSPACE = Path(__file__).resolve().parents[1]
 MODEL_VERSION = os.environ.get('HISTORY_DECISION_VERSION', '37')
 assert MODEL_VERSION in ('35', '37')
 EXPERIMENT = os.environ.get('HISTORY_EXPERIMENT', 'grounded')
-assert EXPERIMENT in ('grounded', 'loop')
+assert EXPERIMENT in ('grounded', 'loop', 'nohistory', 'unified')
 DECISION_MODEL = 'qwen3.5-flash' if MODEL_VERSION == '35' else 'qwen3.7-plus'
 RUNTIME = WORKSPACE / f'tests/{EXPERIMENT}{MODEL_VERSION}_runtime'
 PREVIOUS = WORKSPACE / ('out/dino35_candidate_memory_full_20261115' if MODEL_VERSION == '35'
                         else 'out/dino37_candidate_memory_full_v2_20261115')
 ROOT = WORKSPACE / f'out/{EXPERIMENT}_history{MODEL_VERSION}_full_20261116'
-VARIANTS = (('baseline', 'grounded_history', 'review_history', 'action_history')
-            if EXPERIMENT == 'grounded' else ('baseline', 'loop_history'))
+VARIANTS = {
+    'grounded': ('baseline', 'grounded_history', 'review_history', 'action_history'),
+    'loop': ('baseline', 'loop_history'),
+    'nohistory': ('baseline', 'no_history'),
+    'unified': ('baseline', 'no_history', 'unified_history'),
+}[EXPERIMENT]
 SHARDS = 4 if EXPERIMENT == 'grounded' else 2
 sys.path.insert(0, str(RUNTIME))
 from AVDN.agent.io import load_json, save_json, read_jsonl, write_jsonl, digest
@@ -63,6 +67,12 @@ def worker(index):
     from AVDN.history_agent import HistoryAgent
     from AVDN.grounded_history import GroundedHistoryAgent
     memory_agent = GroundedHistoryAgent
+    if EXPERIMENT in ('nohistory', 'unified'):
+        from AVDN.no_history import NoHistoryAgent
+        memory_agent = NoHistoryAgent
+    if EXPERIMENT == 'unified':
+        from AVDN.unified_history import UnifiedHistoryAgent
+        memory_agent = UnifiedHistoryAgent
     if EXPERIMENT == 'loop':
         from AVDN.loop_history import LoopHistoryAgent
         memory_agent = LoopHistoryAgent
@@ -104,17 +114,24 @@ def worker(index):
             if (output / 'result.json').exists() and load_json(output / 'result.json')['completed']:
                 continue
             reference = Path(references[ident]) if variant == 'baseline' else shard / 'baseline' / 'episodes' / ident / 'requests'
+            if EXPERIMENT == 'unified' and variant == 'no_history':
+                matches = list((WORKSPACE / f'out/nohistory_history{MODEL_VERSION}_full_20261116').glob(
+                    f'shard_*/no_history/episodes/{ident}/requests'))
+                assert len(matches) == 1
+                reference = matches[0]
             env = Environment(entry['environment'], output / 'views')
             try:
                 model = Model(output / 'requests', budget, 'qwen3.8-flash', os.environ['DASHSCOPE_API_KEY'],
                     enable_thinking=False, prefix_directory=reference, replay_historical_errors=True,
                     request_timeout=180, connect_timeout=90)
                 agent_type = HistoryAgent if variant == 'baseline' else memory_agent
-                options = {} if variant == 'baseline' else dict(
+                if variant == 'no_history':
+                    agent_type = NoHistoryAgent
+                options = {} if variant in ('baseline', 'no_history') else dict(
                     remember_reviews=variant != 'action_history',
                     remember_actions=variant != 'review_history')
                 agent = agent_type(entry, env, model, sam, output, history_mode='off',
-                    normalize_review=variant != 'baseline', observation_grounder='dino',
+                    normalize_review=variant not in ('baseline', 'no_history'), observation_grounder='dino',
                     grounders=dict(dino=dino, locate_anything=LocateAnything(None)), **options)
                 result = agent.run()
                 print(variant, ident, result['termination'], flush=True)
