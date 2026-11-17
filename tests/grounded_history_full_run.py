@@ -102,7 +102,11 @@ def worker(index):
     sam, dino = SAM3('http://127.0.0.1:8765'), GroundingDINO('http://127.0.0.1:8766')
     if not sam.available() or not dino.available():
         raise RuntimeError('Historical grounding services unavailable')
-    for variant in VARIANTS:
+    selected_variants = os.environ.get('HISTORY_RUN_VARIANTS', '').split(',')
+    selected_variants = [value.strip() for value in selected_variants if value.strip()] or VARIANTS
+    if not set(selected_variants) <= set(VARIANTS):
+        raise ValueError('Unknown requested history variant')
+    for variant in selected_variants:
         folder = shard / variant
         entries = read_jsonl(folder / 'episodes.jsonl')
         manifest = dict(runtime_sha256=runtime_hash, public_sha256=digest(entries),
