@@ -39,9 +39,23 @@ def save(path, obj):
     tmp.replace(path)
 
 
+def shared_error_index(directory):
+    divergence = directory/'requests/prefix_divergence.json'
+    if not divergence.is_file():
+        return None
+    index = read(divergence)['request_index']
+    path = directory/'requests'/f'{index:03d}.json'
+    if path.is_file() and 'keyframe_history' not in read(path)['context']:
+        return index
+    return None
+
+
 def prepare(out, seed, start, count, datasets, base, baseline_from=None, paired_from=(),
-            min_catalog=0, catalog_tables=False, cross_base_prefix=False):
+            min_catalog=0, catalog_tables=False, cross_base_prefix=False, repair_shared_errors=False):
     episodes = {}
+    original = read(baseline_from/'protocol.json') if baseline_from else {}
+    if repair_shared_errors and not original:
+        raise ValueError('Shared-error repair needs its original paired experiment')
     for ds in datasets:
         records = [(e['episode_id'],str(p)) for p in sorted(ROOT.glob(ARCHIVES[ds]))
                    for e in rows(p/'episodes.jsonl')]
@@ -59,6 +73,20 @@ def prepare(out, seed, start, count, datasets, base, baseline_from=None, paired_
             sizes = {(str(folder), e['episode_id']):len(e['agent_input']['named_landmarks'])
                      for folder in {Path(p) for _,p in records} for e in rows(folder/'episodes.jsonl')}
             ordered = [(i,p) for i,p in ordered if sizes[p,i]>=min_catalog]
+        if repair_shared_errors:
+            selected = []
+            for ident, folder in ordered:
+                root = Path(original.get('paired_from',{}).get(ds+'/'+ident,baseline_from))/ds
+                index = shared_error_index(root/'keyframe'/ident)
+                if index is not None:
+                    base_log = read(root/'baseline'/ident/'requests'/f'{index:03d}.json')
+                    arm_log = read(root/'keyframe'/ident/'requests'/f'{index:03d}.json')
+                    keys = ('context','system_prompt','model','temperature','thinking_budget','enable_thinking')
+                    if (base_log['status'] != 'api_error' or any(base_log[k]!=arm_log[k] for k in keys)
+                            or [a['sha256'] for a in base_log['assets']] != [a['sha256'] for a in arm_log['assets']]):
+                        raise ValueError('Investigate a non-transport divergence before pairing: '+ident)
+                    selected.append((ident,folder))
+            ordered = selected
         episodes[ds] = ordered[start:start+count]
         if not episodes[ds]:
             raise ValueError('Empty sample for '+ds)
@@ -74,6 +102,8 @@ def prepare(out, seed, start, count, datasets, base, baseline_from=None, paired_
         config['catalog_tables'] = True
     if min_catalog:
         config['min_catalog'] = min_catalog
+    if repair_shared_errors:
+        config['repair_shared_errors'] = True
     if baseline_from:
         old = read(baseline_from/'protocol.json')
         fields = ('decision','review','wire_encoding') if cross_base_prefix else ('decision','review','base','wire_encoding')
@@ -358,6 +388,7 @@ def worker(task):
                         kwargs.update(decision_model=DECISION)
                     model = Model(directory/'requests',budget,REVIEW,os.environ['DASHSCOPE_API_KEY'],
                                   max_requests=72 if ds=='SatNav' else 48, **kwargs)
+                    model.replay_known_errors = protocol.get('repair_shared_errors',False)
                     sam_agent,dino_agent = sam,dino
                     if reference:
                         sam_agent = RecordedGrounder(sam,reference.parent/'tools')
@@ -371,9 +402,17 @@ def worker(task):
                     env.close()
 
 
-def report(out):
+def report(out, replacement=None):
     from shapely.geometry import Polygon
+    from navcore.budget import PRICES
     protocol = read(out/'protocol.json')
+    fixes = {}
+    if replacement:
+        audit = read(replacement/'protocol.json')
+        if (not audit.get('repair_shared_errors') or Path(audit['baseline_from'])!=out.resolve()
+                or any(audit[k]!=protocol[k] for k in ('base','seed','decision','review','wire_encoding'))):
+            raise ValueError('The supplied pairing audit belongs to a different experiment')
+        fixes = {(ds,i):replacement for ds,group in audit['episodes'].items() for i,_ in group}
     all_results = {}
     for ds, members in protocol['episodes'].items():
         truth = {r['episode_id']:r for p in set(p for _,p in members) for r in rows(Path(p)/'evaluator_only.jsonl')}
@@ -382,11 +421,16 @@ def report(out):
             gt = truth[ident]
             row = {}
             for arm in ('baseline','keyframe'):
-                root = Path(protocol.get('paired_from',{}).get(ds+'/'+ident,out))
+                raw_root = Path(protocol.get('paired_from',{}).get(ds+'/'+ident,out))
+                root = fixes.get((ds,ident),raw_root)
                 directory = root/ds/arm/ident
                 if not (directory/'result.json').is_file():
                     continue
                 r = read(directory/'result.json')
+                if root!=raw_root and arm=='baseline':
+                    raw = read(raw_root/ds/arm/ident/'result.json')
+                    if any(r[k]!=raw[k] for k in ('input_sha256','termination','final','actual_stop_xy_m','model_requests')):
+                        raise ValueError('The coupling audit changed the recorded baseline: '+ident)
                 if ((not r['completed'] and r['termination']!='pricing_configuration_limit')
                         or transport_failed(directory)):
                     continue
@@ -408,6 +452,10 @@ def report(out):
                 mem = [x for x in requests if 'keyframe_history' in x['context']]
                 assert all(x['context']['mode']=='decision' for x in mem)
                 cost = read(directory/'budget.json')['charged_cny']
+                metered = [(x['model'],x['response']['usage']) for x in requests
+                           if {'input_tokens','output_tokens'} <= set((x.get('response') or {}).get('usage') or {})]
+                equivalent_cny = sum((u['input_tokens']*PRICES[m]['input'] +
+                                      u['output_tokens']*PRICES[m]['output'])/1e6 for m,u in metered)
                 revisions = []
                 if mem:
                     revisions = [e for e in read(directory/'trace.json')['events']
@@ -423,6 +471,8 @@ def report(out):
                                 input_sha256=r['input_sha256'], first_nonhistory_divergence=off_prefix,
                                 actual20=(math.dist(r['actual_stop_xy_m'],gt['goal_xy_m'])<=20) if ds=='CityNav' else None,
                                 charged_cny=cost,
+                                usage_unavailable=len(requests)-len(metered),
+                                logical_cny_with_usage=equivalent_cny,
                                 geometric_repairs=sum(e['kind']=='history_motion_repair' for e in revisions),
                                 history_reads=len(mem),replays=sum(bool(x.get('prefix_replayed')) for x in requests),
                                 errors=sum(x.get('status')!='ok' for x in requests),
@@ -445,15 +495,20 @@ def report(out):
             summary['actual20_lost'] = sum(r['baseline']['actual20'] and not r['keyframe']['actual20'] for r in paired)
         if ds=='AVDN':
             summary['iou_gt03'] = {k:sum(r[k]['value']>.3 for r in paired) for k in ('baseline','keyframe')}
-        for key in ('requests','errors','replays','history_reads','charged_cny','geometric_repairs'):
+            summary['iou_gt03_gained'] = sum(r['keyframe']['value']>.3 and r['baseline']['value']<=.3 for r in paired)
+            summary['iou_gt03_lost'] = sum(r['baseline']['value']>.3 and r['keyframe']['value']<=.3 for r in paired)
+        for key in ('requests','errors','replays','history_reads','charged_cny','logical_cny_with_usage',
+                    'usage_unavailable','geometric_repairs'):
             summary[key] = {arm:round(sum(r[arm][key] for r in paired),6) for arm in ('baseline','keyframe')}
         summary['pricing_refusals'] = {arm:sum(r[arm]['terminal']=='pricing_configuration_limit' for r in paired)
                                        for arm in ('baseline','keyframe')}
         summary['diverged_before_history'] = sum(r['keyframe']['first_nonhistory_divergence'] is not None
                                                  for r in paired)
+        if replacement and (summary['diverged_before_history'] or len(paired)!=len(members)):
+            raise ValueError('Incomplete matched evaluation: '+ds)
         all_results[ds] = dict(summary=summary,episodes=paired)
         print(ds,summary,flush=True)
-    save(out/'results.json',all_results)
+    save(out/('matched_results.json' if replacement else 'results.json'),all_results)
 
 
 def frozen_worker(task):
@@ -470,6 +525,8 @@ if __name__=='__main__':
     parser.add_argument('--baseline-from',type=Path)
     parser.add_argument('--cross-base-prefix',action='store_true',
                         help='Allow a different baseline backbone; each input still requires exact replay matching')
+    parser.add_argument('--repair-shared-errors',action='store_true')
+    parser.add_argument('--replace-pairs-from',type=Path)
     parser.add_argument('--paired-from',type=Path,nargs='+',default=[])
     parser.add_argument('--min-catalog',type=int,default=0)
     parser.add_argument('--catalog-tables',action='store_true')
@@ -488,7 +545,8 @@ if __name__=='__main__':
             args.baseline_from = Path(protocol['baseline_from']) if 'baseline_from' in protocol else None
         else:
             protocol=prepare(args.out,args.seed,args.start,args.count,args.datasets,args.base,args.baseline_from,
-                             args.paired_from,args.min_catalog,args.catalog_tables,args.cross_base_prefix)
+                             args.paired_from,args.min_catalog,args.catalog_tables,args.cross_base_prefix,
+                             args.repair_shared_errors)
         tasks=[(ds,members[i::args.lanes],args.out.resolve(),protocol['base'],args.baseline_from,args.wait_for_baseline) for ds,members in protocol['episodes'].items() if ds in args.datasets
                for i in range(min(args.lanes,len(members)))]
         # Each process gets one dataset import graph, including its frozen dependencies.
@@ -499,4 +557,4 @@ if __name__=='__main__':
             proc.join()
         if any(proc.exitcode for proc in processes):
             raise SystemExit('One or more workers stopped; see their first error.')
-    report(args.out)
+    report(args.out,args.replace_pairs_from)

@@ -3,7 +3,7 @@ from pathlib import Path
 from collections import Counter
 import numpy as np
 from shapely.geometry import Polygon, Point
-from shapely import make_valid
+from shapely.validation import make_valid
 from .io import read_jsonl, load_json, save_json
 from .geometry import project, square_bbox, world, box_points
 

@@ -80,6 +80,16 @@ class HistoryTests(unittest.TestCase):
                     self.assertNotIn('prefix_replayed',second)
                     self.assertNotIn('prefix_replayed',third)
                     self.assertEqual(transport.call_count,5)
+                    transport.return_value = dict(status=503,text='',usage=None)
+                    unavailable=client('unavailable')
+                    self.assertEqual(unavailable.request(dict(mode='decision'),[view])['status'],'api_error')
+                    coupled=client('coupled',root/'unavailable/requests')
+                    coupled.replay_known_errors=True
+                    failed=coupled.request(dict(mode='decision'),[view])
+                    self.assertEqual(failed['status'],'api_error')
+                    self.assertTrue(failed['prefix_replayed'])
+                    self.assertEqual(coupled.successful_views,set())
+                    self.assertEqual(transport.call_count,6)
 
     def test_turn_pair_competes_against_redundant_views(self):
         first = frame(0,[0,0],0,True)

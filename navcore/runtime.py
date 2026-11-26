@@ -31,10 +31,12 @@ def replay_prefix(client, path, signature, context, assets, model, system, think
     source_path = client.prefix_directory / path.name
     raw = source_path.read_bytes() if source_path.is_file() else None
     source = json.loads(raw) if raw is not None else {}
-    settings = dict(status='ok', model=model, system_prompt=system, temperature=0,
+    status = source.get('status')
+    replayable = status=='ok' or status=='api_error' and getattr(client,'replay_known_errors',False)
+    settings = dict(model=model, system_prompt=system, temperature=0,
                     enable_thinking=thinking, thinking_budget=thinking_budget,
                     max_tokens=max_tokens, response_format={'type':'json_object'})
-    if (all(source.get(key) == value for key, value in settings.items())
+    if (replayable and all(source.get(key) == value for key, value in settings.items())
             and digest(source.get('context')) == digest(context)
             and [a['sha256'] for a in source.get('assets', [])] == [a['sha256'] for a in assets]):
         record = dict(source, signature=signature, context=context, assets=assets,
@@ -42,7 +44,8 @@ def replay_prefix(client, path, signature, context, assets, model, system, think
                       prefix_source_sha256=hashlib.sha256(raw).hexdigest(),
                       reservation=None, reservation_cny=0, budget_path=str(client.budget.path.resolve()))
         save_json(path, record)
-        client.successful_views.update(a['view_id'] for a in assets)
+        if status=='ok':
+            client.successful_views.update(a['view_id'] for a in assets)
         return record
     client.prefix_active = False
     save_json(client.directory/'prefix_divergence.json', dict(
