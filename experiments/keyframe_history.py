@@ -333,7 +333,7 @@ def report(out):
                 else:
                     value = math.dist(r['actual_stop_xy_m'],gt['goal_xy_m'])
                     ok = r['termination']=='confirmed_final' and value<=gt['success_radius_m']
-                requests = [read(f) for f in (directory/'requests').glob('[0-9]*.json')]
+                requests = [read(f) for f in sorted((directory/'requests').glob('[0-9]*.json'))]
                 roles = {(x['context']['mode'],x['model']) for x in requests}
                 assert all(model==(REVIEW if mode=='review' else DECISION) for mode,model in roles)
                 mem = [x for x in requests if 'keyframe_history' in x['context']]
@@ -343,7 +343,15 @@ def report(out):
                 if mem:
                     revisions = [e for e in read(directory/'trace.json')['events']
                                  if e['kind'] in ('history_motion_repair','history_revision')]
+                off_prefix = None
+                if arm == 'keyframe':
+                    divergence = directory/'requests/prefix_divergence.json'
+                    if divergence.is_file():
+                        index = read(divergence)['request_index']
+                        if index < len(requests) and 'keyframe_history' not in requests[index]['context']:
+                            off_prefix = index
                 row[arm] = dict(success=ok,value=value,terminal=r['termination'],requests=len(requests),
+                                input_sha256=r['input_sha256'], first_nonhistory_divergence=off_prefix,
                                 actual20=(math.dist(r['actual_stop_xy_m'],gt['goal_xy_m'])<=20) if ds=='CityNav' else None,
                                 charged_cny=cost,
                                 geometric_repairs=sum(e['kind']=='history_motion_repair' for e in revisions),
@@ -354,6 +362,8 @@ def report(out):
                                 suggestions=dict(Counter(x['context']['keyframe_history']['geometry_suggestion']['purpose']
                                     for x in mem if x['context']['keyframe_history']['geometry_suggestion'])))
             if len(row)==2:
+                if row['baseline']['input_sha256'] != row['keyframe']['input_sha256']:
+                    raise ValueError('Different public inputs in paired episode '+ident)
                 paired.append(dict(id=ident,**row))
         summary = {k:sum(r[k]['success'] for r in paired) for k in ('baseline','keyframe')}
         summary.update(paired=len(paired),planned=len(members),
@@ -370,6 +380,8 @@ def report(out):
             summary[key] = {arm:round(sum(r[arm][key] for r in paired),6) for arm in ('baseline','keyframe')}
         summary['pricing_refusals'] = {arm:sum(r[arm]['terminal']=='pricing_configuration_limit' for r in paired)
                                        for arm in ('baseline','keyframe')}
+        summary['diverged_before_history'] = sum(r['keyframe']['first_nonhistory_divergence'] is not None
+                                                 for r in paired)
         all_results[ds] = dict(summary=summary,episodes=paired)
         print(ds,summary,flush=True)
     save(out/'results.json',all_results)
