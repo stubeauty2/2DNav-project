@@ -40,7 +40,7 @@ def save(path, obj):
 
 
 def prepare(out, seed, start, count, datasets, base, baseline_from=None, paired_from=(),
-            min_catalog=0, catalog_tables=False):
+            min_catalog=0, catalog_tables=False, cross_base_prefix=False):
     episodes = {}
     for ds in datasets:
         records = [(e['episode_id'],str(p)) for p in sorted(ROOT.glob(ARCHIVES[ds]))
@@ -76,10 +76,13 @@ def prepare(out, seed, start, count, datasets, base, baseline_from=None, paired_
         config['min_catalog'] = min_catalog
     if baseline_from:
         old = read(baseline_from/'protocol.json')
-        for field in ('decision','review','base','wire_encoding'):
+        fields = ('decision','review','wire_encoding') if cross_base_prefix else ('decision','review','base','wire_encoding')
+        for field in fields:
             if config[field] != old[field]:
                 raise ValueError('Incompatible baseline protocol: ' + field)
         config['baseline_from'] = str(baseline_from.resolve())
+        if cross_base_prefix:
+            config['cross_base_prefix'] = True
     if paired_from:
         references = {}
         for reference in paired_from:
@@ -298,6 +301,7 @@ def worker(task):
     index = {}
     protocol = read(out/'protocol.json')
     reused = protocol.get('paired_from',{})
+    prior_sources = read(baseline_from/'protocol.json').get('paired_from',{}) if baseline_from else {}
     if protocol.get('catalog_tables'):
         request = Model.request
         def table_request(self, context, views):
@@ -322,7 +326,8 @@ def worker(task):
             directory = out/ds/arm/ident
             reference = out/ds/'baseline'/ident/'requests' if arm=='keyframe' else None
             if arm=='baseline' and baseline_from:
-                reference = baseline_from/ds/'baseline'/ident/'requests'
+                source_root = Path(prior_sources.get(ds+'/'+ident,baseline_from))
+                reference = source_root/ds/'baseline'/ident/'requests'
                 if wait_seconds:
                     deadline = time.monotonic() + wait_seconds
                     while not (reference.parent/'result.json').is_file():
@@ -463,6 +468,8 @@ if __name__=='__main__':
     parser.add_argument('--out',type=Path,required=True)
     parser.add_argument('--base',choices=('strong','current'),default='strong')
     parser.add_argument('--baseline-from',type=Path)
+    parser.add_argument('--cross-base-prefix',action='store_true',
+                        help='Allow a different baseline backbone; each input still requires exact replay matching')
     parser.add_argument('--paired-from',type=Path,nargs='+',default=[])
     parser.add_argument('--min-catalog',type=int,default=0)
     parser.add_argument('--catalog-tables',action='store_true')
@@ -481,7 +488,7 @@ if __name__=='__main__':
             args.baseline_from = Path(protocol['baseline_from']) if 'baseline_from' in protocol else None
         else:
             protocol=prepare(args.out,args.seed,args.start,args.count,args.datasets,args.base,args.baseline_from,
-                             args.paired_from,args.min_catalog,args.catalog_tables)
+                             args.paired_from,args.min_catalog,args.catalog_tables,args.cross_base_prefix)
         tasks=[(ds,members[i::args.lanes],args.out.resolve(),protocol['base'],args.baseline_from,args.wait_for_baseline) for ds,members in protocol['episodes'].items() if ds in args.datasets
                for i in range(min(args.lanes,len(members)))]
         # Each process gets one dataset import graph, including its frozen dependencies.
