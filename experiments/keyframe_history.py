@@ -482,7 +482,7 @@ if __name__=='__main__':
         else:
             protocol=prepare(args.out,args.seed,args.start,args.count,args.datasets,args.base,args.baseline_from,
                              args.paired_from,args.min_catalog,args.catalog_tables)
-        tasks=[(ds,members[i::args.lanes],args.out.resolve(),protocol['base'],args.baseline_from,args.wait_for_baseline) for ds,members in protocol['episodes'].items()
+        tasks=[(ds,members[i::args.lanes],args.out.resolve(),protocol['base'],args.baseline_from,args.wait_for_baseline) for ds,members in protocol['episodes'].items() if ds in args.datasets
                for i in range(min(args.lanes,len(members)))]
         # Each process gets one dataset import graph, including its frozen dependencies.
         processes=[Process(target=frozen_worker,args=(task,)) for task in tasks]
