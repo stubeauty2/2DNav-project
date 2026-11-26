@@ -79,3 +79,14 @@ def observation_query(target, mode='full'):
         raise ValueError('Unknown observation query mode')
     match = re.search(r'\b(parking lot|parking area|warehouse|building|house|car|van|bus|field|court|tree|roof|road|bridge|pond|lake|pool)\b', target, re.I)
     return match.group().lower() if match else target
+
+class GroundingDINO(Grounder):
+    backend='dino'
+
+
+class SAM3(Grounder):
+    backend="sam3"
+
+
+class LocateAnything(Grounder):
+    backend='locate_anything'

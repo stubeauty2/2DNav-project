@@ -1,7 +1,5 @@
 """Run public episodes only; never import the offline evaluator."""
-import hashlib
 import os
-import shutil
 from pathlib import Path
 from AVDN.agent.io import read_jsonl, load_json, save_json, digest
 from AVDN.agent.contracts import public_episode
@@ -10,6 +8,8 @@ from AVDN.tools.sam3 import SAM3
 from AVDN.tools.dino import GroundingDINO
 from AVDN.tools.locate_anything import LocateAnything
 from .environment import Environment
+from navcore.history import enable_history
+from navcore.runtime import runtime_hash, snapshot_sources
 from .navigation import Agent
 
 
@@ -30,7 +30,7 @@ def check_transport_result(result, output):
         raise RuntimeError('API transport failure; batch stopped. See transport_failure.json')
 
 
-def run(root, model='qwen3.7-flash', limit=0, grounder='sam3', prompt_variant='baseline', route_guidance=False, route_guard=False, route_stop_gate=False, semantic_route=False, bounded_exploration=False, partial_route=False, max_rounds=12, max_requests=48, ray_region_stop=False, search_prior=False, evidence_memory="off", prefix_root=None):
+def run(root, model='qwen3.7-flash', limit=0, grounder='sam3', prompt_variant='baseline', route_guidance=False, route_guard=False, route_stop_gate=False, semantic_route=False, bounded_exploration=False, partial_route=False, max_rounds=12, max_requests=48, ray_region_stop=False, search_prior=False, evidence_memory="off", prefix_root=None, history_policy='off', decision_model=None):
     root = Path(root)
     if search_prior and (not partial_route or semantic_route):
         raise ValueError('search_prior requires partial_route and excludes semantic_route')
@@ -84,15 +84,14 @@ def run(root, model='qwen3.7-flash', limit=0, grounder='sam3', prompt_variant='b
     if not grounders[grounder].available():
         raise ValueError('Selected grounding service is unavailable: ' + grounder)
     # Hash imported base implementation as well as SatNav adaptations.
-    files = [p for package in ('AVDN', 'SatNav') for p in Path(package).rglob('*.py')]
-    settings = dict(prefix_root=str(prefix_root) if prefix_root else None, evidence_memory=evidence_memory, model=model, grounder=grounder, prompt_variant=prompt_variant,
+    settings = dict(decision_model=decision_model or model, history_policy=history_policy, prefix_root=str(prefix_root) if prefix_root else None, evidence_memory=evidence_memory, model=model, grounder=grounder, prompt_variant=prompt_variant,
                     route_guidance=route_guidance, route_guard=route_guard, route_stop_gate=route_stop_gate, route_plans_sha256=digest(route_plans), public_sha256=digest(episodes),
                     semantic_route=semantic_route, semantic_plans_sha256=digest(semantic_plans),
                     bounded_exploration=bounded_exploration,
                     partial_route=partial_route,
                     ray_region_stop=ray_region_stop,
                     search_prior=search_prior,search_priors_sha256=digest(search_priors),
-                    runtime_sha256=digest({str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)}),
+                    runtime_sha256=runtime_hash('AVDN','SatNav'),
                     service_configuration_sha256=digest(urls), max_rounds=max_rounds, max_requests=max_requests,
                     request_timeout_s=180, connect_upload_timeout_s=90,
                     action_protocol='continuous project actions', view_size_px=768, footprint_m=100)
@@ -100,10 +99,7 @@ def run(root, model='qwen3.7-flash', limit=0, grounder='sam3', prompt_variant='b
     if manifest.exists() and load_json(manifest) != settings:
         raise ValueError('Run configuration changed; use a fresh experiment directory')
     save_json(manifest, settings)
-    for path in files:
-        destination = root / 'source' / path
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, destination)
+    snapshot_sources(root/'source','AVDN','SatNav')
     budget = AgentBudget(root / 'navigation_budget.json', None, save_json)
     for entry in episodes:
         output = root / 'episodes' / entry['episode_id']
@@ -121,7 +117,7 @@ def run(root, model='qwen3.7-flash', limit=0, grounder='sam3', prompt_variant='b
                 if semantic_plans.get(entry['episode_id'],{}).get('legs') and numeric_route(route_plans.get(entry['episode_id'])) is None:
                     decision_prompt,review_prompt=SEMANTIC_SYSTEM,SEMANTIC_REVIEW_SYSTEM
             client = Model(output / 'requests', budget, model, key, max_requests=max_requests, request_timeout=180, connect_timeout=90,
-                           decision_prompt=decision_prompt,review_prompt=review_prompt,
+                           decision_prompt=decision_prompt,review_prompt=review_prompt,decision_model=decision_model,
                            prefix_directory=Path(prefix_root)/'episodes'/entry['episode_id']/'requests' if prefix_root else None)
             agent_type=Agent
             extras={}
@@ -137,11 +133,12 @@ def run(root, model='qwen3.7-flash', limit=0, grounder='sam3', prompt_variant='b
                 from .prior_navigation import PriorSearchAgent
                 agent_type=PriorSearchAgent
                 extras['search_prior']=search_priors.get(entry['episode_id'])
-            result = agent_type(entry, env, client, grounders['sam3'], output,
+            agent = agent_type(entry, env, client, grounders['sam3'], output,
                            max_rounds=max_rounds, evidence_memory=evidence_memory,
                            grounders=grounders, observation_grounder=grounder,
                            route_diagnostics=route_plans.get(entry['episode_id']),route_guard=route_guard,
-                           route_stop_gate=route_stop_gate,bounded_exploration=bounded_exploration,**extras).run()
+                           route_stop_gate=route_stop_gate,bounded_exploration=bounded_exploration,**extras)
+            result = enable_history(agent, history_policy).run()
             print(entry['episode_id'], result['termination'], flush=True)
             check_transport_result(result, output)
         finally:

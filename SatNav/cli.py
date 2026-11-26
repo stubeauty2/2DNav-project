@@ -1,5 +1,6 @@
 """SatNav preparation and initialization entrypoint."""
 import argparse
+from AVDN.config import EVIDENCE_MODES
 
 
 def main():
@@ -29,7 +30,9 @@ def main():
     run.add_argument('--max-requests', type=int, default=48)
     run.add_argument('--ray-region-stop', action='store_true')
     run.add_argument('--search-prior', action='store_true')
-    run.add_argument('--evidence-memory', choices=['off', 'full', 'no_association', 'no_conditional_negative','no_proposals','active','consensus','visual','visual_evidence','visual_alternatives','alternatives_no_write','visual_independent','independent_no_write','history_evidence','instruction_graph','instruction_no_temporal','instruction_isolated','deferred_instruction','adaptive_instruction','history_independent','review_instruction','review_independent','review_evidence'], default='off')
+    run.add_argument('--decision-model')
+    run.add_argument('--history-policy', choices=['off','keyframe'], default='off')
+    run.add_argument('--evidence-memory', choices=EVIDENCE_MODES, default='off')
     evaluate = sub.add_parser('evaluate')
     evaluate.add_argument('--root', required=True)
     args = parser.parse_args()
@@ -41,7 +44,7 @@ def main():
         initialize(args.root, args.model)
     elif args.command == 'run':
         from .run import run
-        run(args.root, args.model, args.limit, args.grounder, args.prompt_variant, args.route_guidance, args.route_guard, args.route_stop_gate, args.semantic_route, args.bounded_exploration, args.partial_route, args.max_rounds, args.max_requests, args.ray_region_stop, args.search_prior, evidence_memory=args.evidence_memory)
+        run(args.root, args.model, args.limit, args.grounder, args.prompt_variant, args.route_guidance, args.route_guard, args.route_stop_gate, args.semantic_route, args.bounded_exploration, args.partial_route, args.max_rounds, args.max_requests, args.ray_region_stop, args.search_prior, evidence_memory=args.evidence_memory, history_policy=args.history_policy, decision_model=args.decision_model)
     else:
         from .evaluate import evaluate
         print(evaluate(args.root))

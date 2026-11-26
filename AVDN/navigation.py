@@ -7,7 +7,7 @@ from .tools.llm import Halt, parse_action, safe_view
 from .tools.candidate_context import candidate_context
 from .tools.grounding import observation_query
 from .agent.io import save_json, load_json, digest
-from .config import MAX_ROUNDS, MAX_TOOLS_PER_ROUND
+from .config import EVIDENCE_BASE_MODES, EVIDENCE_MODE_ALIASES, MAX_ROUNDS, MAX_TOOLS_PER_ROUND
 
 class Agent:
     def __init__(self, episode, environment, model, sam3, output, max_rounds=MAX_ROUNDS, max_tools=MAX_TOOLS_PER_ROUND, grounders=None, observation_grounder=None, observation_query_mode="full", evidence_memory='off'):
@@ -17,14 +17,8 @@ class Agent:
         self.review_memory_active = False
         self.deferred_instruction = evidence_memory in ('deferred_instruction', 'review_instruction') or self.adaptive_instruction
         self.history_independent = evidence_memory in ('history_independent', 'review_independent')
-        evidence_memory = {'deferred_instruction': 'instruction_graph',
-                           'adaptive_instruction': 'instruction_graph',
-                           'history_independent': 'independent_no_write',
-                           'review_instruction': 'instruction_graph',
-                           'review_evidence': 'history_evidence',
-                           'review_decision_only': 'history_evidence',
-                           'review_independent': 'independent_no_write'}.get(evidence_memory, evidence_memory)
-        if evidence_memory not in ('off', 'full', 'no_association', 'no_conditional_negative', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence', 'instruction_graph', 'instruction_no_temporal', 'instruction_isolated'):
+        evidence_memory = EVIDENCE_MODE_ALIASES.get(evidence_memory, evidence_memory)
+        if evidence_memory not in EVIDENCE_BASE_MODES:
             raise ValueError('Unknown evidence memory variant')
         self.evidence_memory = None
         self.active_memory = evidence_memory == 'active'
@@ -32,16 +26,16 @@ class Agent:
         self.alternative_memory = evidence_memory in ('visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write')
         self.retain_alternatives = evidence_memory in ('visual_alternatives', 'visual_independent')
         self.independent_review = evidence_memory in ('visual_independent', 'independent_no_write', 'instruction_isolated')
-        self.visual_memory = evidence_memory in ('visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence', 'instruction_graph', 'instruction_no_temporal', 'instruction_isolated')
-        self.visual_evidence = evidence_memory in ('visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence', 'instruction_graph', 'instruction_no_temporal', 'instruction_isolated')
-        self.history_memory = self.history_independent or evidence_memory in ('history_evidence', 'instruction_graph', 'instruction_no_temporal', 'instruction_isolated')
         self.instruction_memory = None
         self.compile_instruction = evidence_memory in ('instruction_graph', 'instruction_no_temporal', 'instruction_isolated')
+        self.history_memory = self.history_independent or self.compile_instruction or evidence_memory == 'history_evidence'
+        self.visual_evidence = self.alternative_memory or self.compile_instruction or evidence_memory in ('visual_evidence', 'history_evidence')
+        self.visual_memory = self.visual_evidence or evidence_memory == 'visual'
         self.temporal_instruction = evidence_memory not in ('instruction_no_temporal', 'instruction_isolated')
         self.alternative_edges = []
         self.memory_view_ids = set()
         self.unresolved_observations = []
-        self.remember_proposals = evidence_memory not in ('off', 'no_proposals', 'active', 'consensus', 'visual', 'visual_evidence', 'visual_alternatives', 'alternatives_no_write', 'visual_independent', 'independent_no_write', 'history_evidence', 'instruction_graph', 'instruction_no_temporal', 'instruction_isolated')
+        self.remember_proposals = evidence_memory in ('full', 'no_association', 'no_conditional_negative')
         if evidence_memory not in ('off', 'visual'):
             from .tools.evidence_memory import EvidenceMemory
             self.evidence_memory = EvidenceMemory(

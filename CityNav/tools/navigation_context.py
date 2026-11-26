@@ -6,6 +6,8 @@ from shapely.ops import unary_union
 from .geometry import bearing, normalized, project, box_points
 
 def heading_of_view(view):
+    if view.get('source') == 'history_sheet':
+        return view['image_up_heading_deg']
     c=np.asarray(view['world_corners_xy_m'],dtype=float)
     return bearing((c[2]+c[3])/2,(c[0]+c[1])/2)
 

@@ -1,8 +1,28 @@
 # 2DNav-project
 
-## 当前在线 Agent（2026-10-23）
+## 历史空间记忆（2026-11-26）
 
-当前工作目录对应 [第 06 阶段：harness 重构版](out/06_harness_refactor/README.md)，已从 Jev 复核实验回退至加入 Jev 之前；AVDN/CityNav 的 32 个 Python 文件与 `tests/refactor_online_compare/runtime_after` 一致。第 07 阶段已归档，第 08 阶段是尚未实现的 Jev 搜索证据工具设计。
+AVDN、CityNav 和 SatNav 共用 [navcore/history.py](navcore/history.py) 的关键帧检索与航向纠偏策略，地图渲染位于 [navcore/mosaic.py](navcore/mosaic.py)。三个数据集保留各自的动作协议、候选复核和停止条件。以下步骤均以当前任务的已交付视图、公开指令和实际轨迹为输入。
+
+1. **写入观测。** 每次访问记录视野的地面多边形、中心、航向、可见的已确认地标以及检测和复核产生的词项。按几何位姿合并连续重复渲染，保留中途离开后又返回的访问，以识别重复路线。
+2. **检索关键帧。** 以当前阶段地标，或最终目标加最后一轮对话为查询。在两张照片的预算下，逐次选择边际收益最大的单帧或相邻转向帧对。收益包含新增地面覆盖、尚未覆盖的指令词、共享地标和距离。当前后视野显著重叠时优先保留前一视角，已有证据支持的地标转向帧对可优先入选。
+3. **对齐几何。** 将选定观测与沿途覆盖增量较大的视图拼成北向地图，按视图有效像素掩码投影。附图保留检索照片的原始朝向，编号对应访问位置、入射转角和位移。复合图只供阅读。工具动作和目标框仍引用真实相机或工具视图。
+4. **按动作纠偏。** 决策模型先给出原动作。准备放弃、最后一步仍计划移动、重复已走过的有向边、本轮连续两次移动失败后仍提出无效位移，均可触发复议。连续两个位置向同侧偏离指令航段超过 0.15 个视野高度，且拟议动作会维持或放大误差时，提供朝前且回归路线的限幅位移。在缺少航段约束且近期反复发生无效动作或复核失败时，搜索过去观测位置附近有新增覆盖的分支，同时给出回退途经点与后续查看点。若本轮接连给出越界移动，复议后仍无合法动作，可执行经过边界检查的几何建议。单次建议最多移动 0.45 个视野高度。每轮至多复议一次，与复核共享原请求总数上限。
+
+运行入口为 `python -m AVDN.agent.cli run`、`python -m CityNav.agent.cli run` 和 `python -m SatNav.cli run`。在原先的数据集参数上添加 `--history-policy keyframe --decision-model qwen3.7-plus --model qwen3.7-flash`。用 `--history-policy off` 可运行对照。在线服务的密钥通过进程环境变量 `DASHSCOPE_API_KEY` 提供。
+
+[配对实验脚本](experiments/keyframe_history.py) 从本地历史归档读取经过初始化的公开输入，以固定种子对 episode ID 排序。两组使用相同的 JPEG 90、4:4:4 图像编码和工具服务。只在提示词、图像、模型设置及此前全部请求一致时复用同一回答，首次分歧后在线运行。AVDN 和 CityNav 每条轨迹最多 12 轮、48 次模型请求，SatNav 为 18 轮、72 次。归档评测标签仅参与事后评分。
+
+```powershell
+python experiments/keyframe_history.py run --base current --start 40 --count 32 --out out/keyframe_history/reproduction
+python experiments/keyframe_history.py report --out out/keyframe_history/reproduction
+python experiments/keyframe_retrieval.py --out out/keyframe_history/retrieval.json
+python -m unittest experiments.test_keyframe_history
+```
+
+## 2026-10-23 在线 Agent 历史记录
+
+当时的工作目录对应 [第 06 阶段：harness 重构版](out/06_harness_refactor/README.md)，已从 Jev 复核实验回退至加入 Jev 之前。该快照的 AVDN/CityNav 的 32 个 Python 文件与 `tests/refactor_online_compare/runtime_after` 一致。第 07 阶段已归档，第 08 阶段记录了 Jev 搜索证据工具设计。
 
 [01–08 实验输出总索引](out/README.md) · [当前代码身份与哈希](out/current_code_version.json) · [下一版设计](out/08_jev_evidence_design/jev_evidence_design_20261023/plan.md)
 

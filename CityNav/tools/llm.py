@@ -3,6 +3,8 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+from navcore.budget import AgentBudget
+from navcore.runtime import model_context, replay_prefix
 from ..initialization.budget import RequestBudget, BudgetExceeded
 from ..initialization.client import call_model, DEFAULT_URL
 from ..agent.io import save_json, load_json, digest
@@ -13,35 +15,13 @@ from .navigation_context import heading_of_view
 class Halt(RuntimeError):
     pass
 
-class AgentBudget(RequestBudget):
-    def reserve(self, model, messages, max_tokens):
-        # Parent reserves 1024/image; add 3072 conservative tokens for each 768 image.
-        count=sum(p.get('type')=='image_url' for m in messages if isinstance(m['content'],list) for p in m['content'])
-        enlarged=messages+[dict(role='system',content='x'*(3072*count))]
-        return super().reserve(model,enlarged,max_tokens)
-
-def model_context(value):
-    # All model-facing image coordinates use [0,1000]. Keep internal pixel geometry
-    # in the trace/evaluator, not alongside normalized coordinates in the prompt.
-    if isinstance(value,dict):
-        if 'backend' in value and 'candidates' in value and 'status' in value:
-            # Preserve every validated proposal. Omit transport duplicates and local
-            # artifacts; the unmodified service response remains in the tool journal.
-            value={k:v for k,v in value.items() if k in (
-                'backend','status','candidates','error','note','rejected_candidates')}
-        return {k:model_context(v) for k,v in value.items()
-                if k not in ('bbox_pixels','pixel_to_world','world_to_raster','mask_path')}
-    if isinstance(value,list):return [model_context(v) for v in value]
-    return value
-
-
 def safe_view(view):
     return model_context(dict({k:v for k,v in view.items() if k not in ('image_path','valid_mask_path','unmarked_image_path')},
                               image_up_heading_deg=heading_of_view(view)))
 
 class Model:
     def __init__(self, directory, budget, model, key, max_requests=MAX_REQUESTS, url=DEFAULT_URL,
-                 enable_thinking=ENABLE_THINKING, thinking_budget=1024):
+                 enable_thinking=ENABLE_THINKING, thinking_budget=1024, decision_model='qwen3.5-flash', prefix_directory=None):
         self.directory=Path(directory)
         self.directory.mkdir(parents=True,exist_ok=True)
         self.budget,self.model,self.key,self.url=budget,model,key,url
@@ -51,13 +31,16 @@ class Model:
             raise ValueError('thinking_budget must be a positive integer')
         self.thinking_budget=thinking_budget if self.enable_thinking else 0
         self.reserved_output_tokens=MAX_OUTPUT_TOKENS+self.thinking_budget
+        self.prefix_directory = Path(prefix_directory) if prefix_directory else None
+        self.prefix_active = bool(prefix_directory) and not (self.directory/'prefix_divergence.json').exists()
+        self.decision_model=decision_model
         self.cursor=0
         self.successful_views=set()
 
     def request(self, context, views):
         if self.cursor>=self.max_requests:
             raise Halt('model_request_limit')
-        request_model = 'qwen3.5-flash' if context.get('mode') == 'decision' else self.model
+        request_model = self.decision_model if context.get('mode') == 'decision' else self.model
         enable_thinking = self.enable_thinking and context.get('mode') != 'review'
         thinking_budget = self.thinking_budget if enable_thinking else 0
         reserved_output_tokens = MAX_OUTPUT_TOKENS + thinking_budget
@@ -83,6 +66,11 @@ class Model:
             if record['status']=='ok':
                 self.successful_views.update(v['view_id'] for v in views)
             return record
+        if self.prefix_active:
+            record = replay_prefix(self, path, signature, safe, assets, request_model, system,
+                                   enable_thinking, thinking_budget, MAX_OUTPUT_TOKENS, digest, save_json)
+            if record is not None:
+                return record
         content=[dict(type='text',text=json.dumps(safe,ensure_ascii=False))]
         for index,view in enumerate(views,1):
             label=dict(image_number=index,view_id=view['view_id'],purpose=view['source'],

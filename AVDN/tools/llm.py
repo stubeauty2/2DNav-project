@@ -3,6 +3,8 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+from navcore.budget import AgentBudget
+from navcore.runtime import model_context, replay_prefix
 from ..initialization.budget import RequestBudget, BudgetExceeded
 from ..initialization.client import call_model, DEFAULT_URL
 from ..agent.io import save_json, load_json, digest
@@ -12,28 +14,6 @@ from ..config import MAX_REQUESTS, MAX_OUTPUT_TOKENS, ENABLE_THINKING
 class Halt(RuntimeError):
     pass
 
-class AgentBudget(RequestBudget):
-    def reserve(self, model, messages, max_tokens):
-        # Parent reserves 1024/image; add 3072 conservative tokens for each 768 image.
-        count=sum(p.get('type')=='image_url' for m in messages if isinstance(m['content'],list) for p in m['content'])
-        enlarged=messages+[dict(role='system',content='x'*(3072*count))]
-        return super().reserve(model,enlarged,max_tokens)
-
-def model_context(value):
-    # All model-facing image coordinates use [0,1000]. Keep internal pixel geometry
-    # in the trace/evaluator, not alongside normalized coordinates in the prompt.
-    if isinstance(value,dict):
-        if 'backend' in value and 'candidates' in value and 'status' in value:
-            # Preserve every validated proposal. Omit transport duplicates and local
-            # artifacts; the unmodified service response remains in the tool journal.
-            value={k:v for k,v in value.items() if k in (
-                'backend','status','candidates','error','note','rejected_candidates')}
-        return {k:model_context(v) for k,v in value.items()
-                if k not in ('bbox_pixels','pixel_to_world','world_to_raster','mask_path')}
-    if isinstance(value,list):return [model_context(v) for v in value]
-    return value
-
-
 def safe_view(view):
     return model_context({k:v for k,v in view.items() if k not in ('image_path','valid_mask_path','unmarked_image_path')})
 
@@ -41,7 +21,7 @@ class Model:
     def __init__(self, directory, budget, model, key, max_requests=MAX_REQUESTS, url=DEFAULT_URL,
                  enable_thinking=ENABLE_THINKING, thinking_budget=1024,
                  decision_prompt=None, review_prompt=None, request_timeout=90, connect_timeout=20,
-                 prefix_directory=None):
+                 prefix_directory=None, decision_model=None):
         self.directory=Path(directory)
         self.directory.mkdir(parents=True,exist_ok=True)
         self.budget,self.model,self.key,self.url=budget,model,key,url
@@ -52,6 +32,7 @@ class Model:
             raise ValueError('thinking_budget must be a positive integer')
         self.thinking_budget=thinking_budget if self.enable_thinking else 0
         self.reserved_output_tokens=MAX_OUTPUT_TOKENS+self.thinking_budget
+        self.decision_model=decision_model or model
         self.cursor=0
         self.successful_views=set()
         self.decision_prompt=SYSTEM if decision_prompt is None else decision_prompt
@@ -63,7 +44,7 @@ class Model:
     def request(self, context, views):
         if self.cursor>=self.max_requests:
             raise Halt('model_request_limit')
-        request_model = self.model
+        request_model = self.decision_model if context.get('mode')=='decision' else self.model
         safe=model_context(dict(context,views=[safe_view(v) for v in views]))
         if context.get('mode')=='review':
             # Preserve full navigation memory in traces/decisions; review the current
@@ -97,30 +78,10 @@ class Model:
                 self.successful_views.update(v['view_id'] for v in views)
             return record
         if self.prefix_active:
-            source_path = self.prefix_directory / path.name
-            source = load_json(source_path) if source_path.exists() else {}
-            same = (source.get('status') == 'ok' and source.get('model') == request_model
-                    and source.get('system_prompt') == system
-                    and digest(source.get('context')) == digest(safe)
-                    and source.get('enable_thinking') == self.enable_thinking
-                    and source.get('thinking_budget') == self.thinking_budget
-                    and source.get('max_tokens') == MAX_OUTPUT_TOKENS
-                    and source.get('temperature') == 0
-                    and source.get('response_format') == {'type': 'json_object'}
-                    and [a['sha256'] for a in source.get('assets', [])] == [a['sha256'] for a in assets])
-            if same:
-                record = dict(source, signature=signature, context=safe, assets=assets,
-                              prefix_replayed=True, prefix_source=str(source_path.resolve()),
-                              prefix_source_sha256=hashlib.sha256(source_path.read_bytes()).hexdigest(),
-                              reservation=None, reservation_cny=0,
-                              budget_path=str(self.budget.path.resolve()))
-                save_json(path, record)
-                self.successful_views.update(v['view_id'] for v in views)
+            record = replay_prefix(self, path, signature, safe, assets, request_model, system,
+                                   self.enable_thinking, self.thinking_budget, MAX_OUTPUT_TOKENS, digest, save_json)
+            if record is not None:
                 return record
-            self.prefix_active = False
-            save_json(self.directory / 'prefix_divergence.json', dict(
-                request_index=self.cursor-1, source_exists=source_path.exists(),
-                reason='First request whose model input differs from the reference prefix'))
         content=[dict(type='text',text=json.dumps(safe,ensure_ascii=False))]
         for index,view in enumerate(views,1):
             label=dict(image_number=index,view_id=view['view_id'],purpose=view['source'],
