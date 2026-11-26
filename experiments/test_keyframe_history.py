@@ -22,6 +22,23 @@ def frame(i, xy, heading, anchor=False, size=40):
 
 
 class HistoryTests(unittest.TestCase):
+    def test_dense_catalog_encoding_preserves_null_equal_and_distinct_references(self):
+        from experiments.keyframe_history import pack_catalog
+        a=dict(landmark_id='a',distance_to_center_m=3.,distance_to_extent_m=1.)
+        b=dict(landmark_id='b',distance_to_center_m=9.,distance_to_extent_m=0.)
+        refs=[dict(name='road',nearest_center=a,nearest_extent=x) for x in (a,b,None)]
+        landmarks=[dict(id='a',xy_m=[0,1]),dict(id='b',xy_m=[3,4])]
+        packed=pack_catalog(dict(named_landmarks=landmarks,public_reference_distances=refs))
+        table=packed['named_landmarks']
+        self.assertEqual([dict(zip(table['columns'],row)) for row in table['rows']],landmarks)
+        spec=packed['catalog_encoding']
+        def expand(ref):
+            return dict(zip(spec['reference_columns'],ref)) if ref is not None else None
+        decoded=[dict(name=spec['names'][i],nearest_center=expand(center),
+                      nearest_extent=expand(center if extent=='=' else extent))
+                 for i,center,extent in packed['public_reference_distances']]
+        self.assertEqual(decoded,refs)
+
     def test_revision_requires_a_navigation_failure_signal(self):
         start=frame(0,[0,0],0)
         end=frame(1,[0,10],0)

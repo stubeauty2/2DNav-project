@@ -39,7 +39,8 @@ def save(path, obj):
     tmp.replace(path)
 
 
-def prepare(out, seed, start, count, datasets, base, baseline_from=None, paired_from=()):
+def prepare(out, seed, start, count, datasets, base, baseline_from=None, paired_from=(),
+            min_catalog=0, catalog_tables=False):
     episodes = {}
     for ds in datasets:
         records = [(e['episode_id'],str(p)) for p in sorted(ROOT.glob(ARCHIVES[ds]))
@@ -52,6 +53,12 @@ def prepare(out, seed, start, count, datasets, base, baseline_from=None, paired_
         ordered = sorted(records, key=lambda v: hashlib.sha256((seed+v[0]).encode()).digest())
         if len({i for i, p in records}) != {'AVDN':432,'CityNav':500,'SatNav':100}[ds]:
             raise ValueError('Incomplete public inputs for '+ds)
+        if min_catalog:
+            if ds!='CityNav':
+                raise ValueError('The landmark catalog belongs to CityNav')
+            sizes = {(str(folder), e['episode_id']):len(e['agent_input']['named_landmarks'])
+                     for folder in {Path(p) for _,p in records} for e in rows(folder/'episodes.jsonl')}
+            ordered = [(i,p) for i,p in ordered if sizes[p,i]>=min_catalog]
         episodes[ds] = ordered[start:start+count]
         if not episodes[ds]:
             raise ValueError('Empty sample for '+ds)
@@ -63,6 +70,10 @@ def prepare(out, seed, start, count, datasets, base, baseline_from=None, paired_
     state = {p.relative_to(ROOT).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in relevant}
     config = dict(seed=seed, start=start, count=count, base=base, episodes=episodes, decision=DECISION,
                   review=REVIEW, wire_encoding='JPEG quality 90, 4:4:4; both arms', runtime=hashlib.sha256(json.dumps(state,sort_keys=True).encode()).hexdigest())
+    if catalog_tables:
+        config['catalog_tables'] = True
+    if min_catalog:
+        config['min_catalog'] = min_catalog
     if baseline_from:
         old = read(baseline_from/'protocol.json')
         for field in ('decision','review','base','wire_encoding'):
@@ -75,6 +86,8 @@ def prepare(out, seed, start, count, datasets, base, baseline_from=None, paired_
             prior = read(reference/'protocol.json')
             if any(prior[k] != config[k] for k in ('base','decision','review','wire_encoding','seed')):
                 raise ValueError('Incompatible paired sample: '+str(reference))
+            if bool(prior.get('catalog_tables')) != catalog_tables:
+                raise ValueError('Different model-facing catalog encoding')
             for rel, sha in state.items():
                 if rel.startswith('experiments/'):
                     continue
@@ -151,6 +164,51 @@ def transport_failed(directory):
     if not result.exists() or read(result)['termination'] != 'interface_error':
         return False
     return any(read(f)['status'] == 'api_error' for f in (directory/'requests').glob('[0-9]*.json'))
+
+
+def pack_catalog(context):
+    """Losslessly encode repeated public landmark fields for the large-catalog sensitivity run."""
+    names = {}
+    ref_keys = ['landmark_id','distance_to_center_m','distance_to_extent_m']
+
+    def table(records):
+        if not records:
+            return []
+        keys = list(records[0])
+        if not all(set(r)==set(keys) for r in records):
+            return records
+        return dict(columns=keys,rows=[[r[k] for k in keys] for r in records])
+
+    def visit(value):
+        if isinstance(value,list):
+            return [visit(v) for v in value]
+        if not isinstance(value,dict):
+            return value
+        result = {}
+        for key,item in value.items():
+            if key=='public_reference_distances':
+                records = []
+                for r in item:
+                    code = names.setdefault(r['name'],len(names))
+                    center,extent = r['nearest_center'],r['nearest_extent']
+                    if set(r)!={'name','nearest_center','nearest_extent'} or any(
+                            set(ref)!=set(ref_keys) for ref in (center,extent) if ref is not None):
+                        raise ValueError('Unknown field in public reference table')
+                    unpack = lambda ref: [ref[k] for k in ref_keys] if ref is not None else None
+                    records.append([code,unpack(center),'=' if extent==center else unpack(extent)])
+                result[key] = records
+            elif key in ('named_landmarks','landmarks') and isinstance(item,list) and all(isinstance(i,dict) for i in item):
+                result[key] = table(item)
+            else:
+                result[key] = visit(item)
+        return result
+    packed = visit(context)
+    packed['catalog_encoding'] = dict(
+        names=list(names),reference_columns=ref_keys,
+        instruction='Tables use rows in columns order. Each public_reference_distances row is '
+                    '[name index, nearest center reference, nearest extent reference]. '
+                    'Each reference follows reference_columns. An equals sign repeats the center reference.')
+    return packed
 
 
 class RecordedGrounder:
@@ -238,7 +296,13 @@ def worker(task):
     if not (sam.available() and dino.available()):
         raise RuntimeError('Grounding service unavailable')
     index = {}
-    reused = read(out/'protocol.json').get('paired_from',{})
+    protocol = read(out/'protocol.json')
+    reused = protocol.get('paired_from',{})
+    if protocol.get('catalog_tables'):
+        request = Model.request
+        def table_request(self, context, views):
+            return request(self,pack_catalog(context),views)
+        Model.request = table_request
     for ident, folder in members:
         if ds+'/'+ident in reused:
             continue
@@ -400,6 +464,8 @@ if __name__=='__main__':
     parser.add_argument('--base',choices=('strong','current'),default='strong')
     parser.add_argument('--baseline-from',type=Path)
     parser.add_argument('--paired-from',type=Path,nargs='+',default=[])
+    parser.add_argument('--min-catalog',type=int,default=0)
+    parser.add_argument('--catalog-tables',action='store_true')
     parser.add_argument('--wait-for-baseline',type=int,default=0,metavar='SECONDS')
     parser.add_argument('--datasets',nargs='+',choices=DATASETS,default=DATASETS)
     parser.add_argument('--count',type=int,default=8)
@@ -414,7 +480,8 @@ if __name__=='__main__':
             protocol = read(args.out/'protocol.json')
             args.baseline_from = Path(protocol['baseline_from']) if 'baseline_from' in protocol else None
         else:
-            protocol=prepare(args.out,args.seed,args.start,args.count,args.datasets,args.base,args.baseline_from,args.paired_from)
+            protocol=prepare(args.out,args.seed,args.start,args.count,args.datasets,args.base,args.baseline_from,
+                             args.paired_from,args.min_catalog,args.catalog_tables)
         tasks=[(ds,members[i::args.lanes],args.out.resolve(),protocol['base'],args.baseline_from,args.wait_for_baseline) for ds,members in protocol['episodes'].items()
                for i in range(min(args.lanes,len(members)))]
         # Each process gets one dataset import graph, including its frozen dependencies.
