@@ -5,15 +5,15 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from AVDN.tools.instruction_memory import SYSTEM, validate_memory, retrieve_memory
+from navcore.evidence_policy import SYSTEM, validate_memory, retrieve_memory
 
 
 class InstructionMemoryTests(unittest.TestCase):
     def test_invalid_extraction_keeps_navigation_running_with_original_dialogue(self):
-        from AVDN.agent.io import read_jsonl
+        from navcore.io import read_jsonl
         from AVDN.navigation import Agent
-        from AVDN.tools.sam3 import SAM3
-        from SatNav.environment import Environment
+        from navcore.grounding import SAM3
+        from SatNav.adapter import Environment
         source = Path('out/satnav/pilot_20261109/inputs.jsonl')
         if not source.exists():
             self.skipTest('Frozen raster fixture required')
@@ -52,10 +52,10 @@ class InstructionMemoryTests(unittest.TestCase):
 
     def test_review_trigger_preserves_navigation_until_failed_final_review(self):
         import hashlib
-        from AVDN.agent.io import read_jsonl
+        from navcore.io import read_jsonl
         from AVDN.navigation import Agent
-        from AVDN.tools.sam3 import SAM3
-        from SatNav.environment import Environment
+        from navcore.grounding import SAM3
+        from SatNav.adapter import Environment
         source = Path('out/satnav/pilot_20261109/inputs.jsonl')
         if not source.exists():
             self.skipTest('Frozen raster fixture required')
@@ -110,10 +110,10 @@ class InstructionMemoryTests(unittest.TestCase):
         self.assertEqual(captured['off'][4], captured['review_decision_only'][4])
 
     def test_action_trigger_extracts_memory_before_executing_first_move(self):
-        from AVDN.agent.io import read_jsonl
+        from navcore.io import read_jsonl
         from AVDN.navigation import Agent
-        from AVDN.tools.sam3 import SAM3
-        from SatNav.environment import Environment
+        from navcore.grounding import SAM3
+        from SatNav.adapter import Environment
         source = Path('out/satnav/pilot_20261109/inputs.jsonl')
         if not source.exists():
             self.skipTest('Frozen raster fixture required')
@@ -189,10 +189,10 @@ class InstructionMemoryTests(unittest.TestCase):
             validate_memory(value, self.turns)
 
     def test_compilation_and_retrieval_in_navigation_loop(self):
-        from AVDN.agent.io import read_jsonl
+        from navcore.io import read_jsonl
         from AVDN.navigation import Agent
-        from AVDN.tools.sam3 import SAM3
-        from SatNav.environment import Environment
+        from navcore.grounding import SAM3
+        from SatNav.adapter import Environment
         source = Path('out/satnav/pilot_20261109/inputs.jsonl')
         if not source.exists():
             self.skipTest('Frozen raster fixture required')

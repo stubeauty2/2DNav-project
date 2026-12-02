@@ -1,4 +1,4 @@
-Current implementation and online pilot: see [RUNNING.md](RUNNING.md) and [RESULTS.md](RESULTS.md). The feasibility notes below predate implementation.
+Current implementation and online pilot: see [RUNNING.md](../experiments/satnav/RUNNING.md) and [RESULTS.md](../experiments/satnav/RESULTS.md). The feasibility notes below predate implementation.
 
 # SatNav initialization feasibility audit
 

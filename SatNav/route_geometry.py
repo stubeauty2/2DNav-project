@@ -1,5 +1,7 @@
-"""Public language-derived geometry, never annotation waypoints or goal truth."""
+"""Compose public route stages, project stops and estimate uncertain search regions."""
 import math
+
+from .semantic_plan import validate_plan
 
 
 def numeric_route(diagnostics):
@@ -61,3 +63,66 @@ def project_ray(ray, point):
     along = max(0., sum((point[i]-ray['anchor_xy_m'][i])*ray['axis'][i] for i in (0, 1)))
     projected = [ray['anchor_xy_m'][i]+along*ray['axis'][i] for i in (0, 1)]
     return projected, math.dist(point, projected)
+
+
+def estimate_bearing(initial_heading, legs, distance_prior_m, turn_prior_deg):
+    if not legs:raise ValueError('Public semantic legs required')
+    distances=list(distance_prior_m) if isinstance(distance_prior_m,(list,tuple)) else [distance_prior_m]*len(legs)
+    turns=list(turn_prior_deg) if isinstance(turn_prior_deg,(list,tuple)) else [turn_prior_deg]*(len(legs)-1)
+    if len(distances)!=len(legs) or len(turns)!=len(legs)-1:
+        raise ValueError('Prior count must match public leg count')
+    for value in [initial_heading]+distances+turns:
+        if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value):
+            raise ValueError('Finite numeric prior parameters required')
+    if any(v<=0 for v in distances) or any(not 0<v<=180 for v in turns):
+        raise ValueError('Invalid prior range')
+    heading=initial_heading
+    east=north=0.
+    imputed=[]
+    for index,leg in enumerate(legs):
+        distance=leg['distance_m']
+        if distance is None:
+            distance=distances[index]
+            imputed.append(dict(leg=index,field='distance_m',value=distance))
+        east+=distance*math.sin(math.radians(heading))
+        north+=distance*math.cos(math.radians(heading))
+        if index<len(legs)-1 and leg['turn_direction'] is not None:
+            turn=leg['turn_deg']
+            if turn is None:
+                turn=turns[index]
+                imputed.append(dict(leg=index,field='turn_deg',value=turn))
+            heading=(heading+turn*(1 if leg['turn_direction']=='right' else -1))%360
+    direction=math.degrees(math.atan2(east,north))%360 if math.hypot(east,north)>1e-6 else None
+    return dict(direction=direction,imputed=imputed,
+        source='training instruction text statistics and public episode language; NOT ground truth',
+        uncertain=True,warning='Search direction only; no precise stopping coordinate or guaranteed 90-degree bound')
+
+
+def search_region(initial_heading, plan, statistics):
+    legs=validate_plan(plan,allow_qualitative=True)['legs']
+    if not legs:return None
+    positional=statistics.get('positional_priors',{}).get(str(len(legs)),{})
+    distances=positional.get('distance_medians_m',[statistics['distance_median_m']]*len(legs))
+    turns=positional.get('turn_medians_deg',[statistics['angle_median_deg']]*(len(legs)-1))
+    prior=estimate_bearing(initial_heading,legs,distances,turns)
+    heading=initial_heading;center=[0.,0.]
+    for i,leg in enumerate(legs):
+        distance=leg['distance_m'] if leg['distance_m'] is not None else distances[i]
+        center[0]+=distance*math.sin(math.radians(heading))
+        center[1]+=distance*math.cos(math.radians(heading))
+        if i<len(legs)-1 and leg['turn_direction']:
+            turn=leg['turn_deg'] if leg['turn_deg'] is not None else turns[i]
+            heading=(heading+turn*(1 if leg['turn_direction']=='right' else -1))%360
+    return dict(search_center_xy_m=center,bearing_deg=prior['direction'],estimated_final_heading_deg=heading,
+        uncertain=True,imputed=prior['imputed'],source=prior['source'],
+        warning='Statistical search proposal, not an exact endpoint. Never STOP at this coordinate without observed target grounding.')
+
+
+def spiral_offsets(spacing):
+    # A connected square spiral: adjacent observations remain overlapping.
+    x=y=0;result=[]
+    for length in range(1,5):
+        for dx,dy in ([(1,0),(0,1)] if length%2 else [(-1,0),(0,-1)]):
+            for _ in range(length):
+                x+=dx;y+=dy;result.append([x*spacing,y*spacing])
+    return result

@@ -1,2 +1,0 @@
-# Compatibility requirements; canonical dependencies live with the service.
--r ../andh_core/tools/grounding/requirements-vision.txt

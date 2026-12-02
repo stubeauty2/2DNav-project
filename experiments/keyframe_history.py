@@ -93,8 +93,10 @@ def prepare(out, seed, start, count, datasets, base, baseline_from=None, paired_
     relevant = [Path(__file__)]
     for pkg in ('navcore','CityNav','AVDN','SatNav'):
         relevant.extend((ROOT/pkg).rglob('*.py'))
-    for name in FROZEN.values():
-        relevant.extend((ROOT/'tests'/name).rglob('*.py'))
+    if base == 'strong':
+        for ds in datasets:
+            if ds in FROZEN:
+                relevant.extend((ROOT/'tests'/FROZEN[ds]).rglob('*.py'))
     state = {p.relative_to(ROOT).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in relevant}
     config = dict(seed=seed, start=start, count=count, base=base, episodes=episodes, decision=DECISION,
                   review=REVIEW, wire_encoding='JPEG quality 90, 4:4:4; both arms', runtime=hashlib.sha256(json.dumps(state,sort_keys=True).encode()).hexdigest())
@@ -155,7 +157,7 @@ def prepare(out, seed, start, count, datasets, base, baseline_from=None, paired_
 
 
 def sat_options(entry, p):
-    from SatNav.search_prior import search_region
+    from SatNav.route_geometry import search_region
     ident = entry['episode_id']
     init = next(r for r in rows(p/'initialization_results.jsonl') if r['episode_id']==ident)
     plan = next(r for r in rows(p/'semantic_plans.jsonl') if r['episode_id']==ident)
@@ -295,36 +297,38 @@ def worker(task):
     if frozen:
         sys.path.insert(0,str(snapshot/'tests'/FROZEN[ds]))
     from navcore.history import enable_history
-    from navcore.budget import PRICES
-    if frozen:
-        from AVDN.initialization.budget import PRICES as archive_rates
-        archive_rates.update({model:PRICES[model] for model in (DECISION,REVIEW)})
     if ds == 'CityNav':
         from CityNav.navigation import Agent
-        from CityNav.tools.views import Environment
-        from CityNav.tools.llm import Model, AgentBudget
-        from CityNav.agent.io import save_json
+        from CityNav.navigation import Environment
+        from CityNav.navigation import Model
     else:
-        from AVDN.tools.llm import Model, AgentBudget
-        from AVDN.agent.io import save_json
+        from AVDN.navigation import Model
         if ds == 'AVDN':
             if frozen:
                 from AVDN.unified_history import UnifiedHistoryAgent as Agent
             else:
                 from AVDN.navigation import Agent
-            from AVDN.tools.views import Environment
+            from navcore.views import Environment
         else:
             if frozen:
                 from SatNav.history_navigation import HistoryAgent as Agent
             else:
-                from SatNav.prior_navigation import PriorSearchAgent as Agent
-            from SatNav.environment import Environment
+                from SatNav.navigation import PriorSearchAgent as Agent
+            from SatNav.adapter import Environment
     import importlib
     transport_module = importlib.import_module(Model.__module__)
     transport_module.call_model = compact_transport(transport_module.call_model)
-    from AVDN.tools.sam3 import SAM3
-    from AVDN.tools.dino import GroundingDINO
-    from AVDN.tools.locate_anything import LocateAnything
+    if frozen:
+        from navcore.model import NavigationModel
+
+        class Model(NavigationModel):
+            halt = transport_module.Halt
+            safe_view = staticmethod(transport_module.safe_view)
+            transport = staticmethod(transport_module.call_model)
+
+    from navcore.grounding import SAM3
+    from navcore.grounding import GroundingDINO
+    from navcore.grounding import LocateAnything
     sam, dino = SAM3('http://127.0.0.1:8765'), GroundingDINO('http://127.0.0.1:8766')
     if not (sam.available() and dino.available()):
         raise RuntimeError('Grounding service unavailable')
@@ -382,11 +386,14 @@ def worker(task):
                         raise RuntimeError('Incomplete result needs diagnosis: '+str(directory))
                 env = Environment(entry['environment'],directory/'views')
                 try:
-                    budget = AgentBudget(directory/'budget.json',None,save_json)
-                    kwargs = dict(prefix_directory=reference,enable_thinking=False)
-                    if not (ds=='AVDN' and frozen):
-                        kwargs.update(decision_model=DECISION)
-                    model = Model(directory/'requests',budget,REVIEW,os.environ['DASHSCOPE_API_KEY'],
+                    kwargs = dict(prefix_directory=reference, enable_thinking=False, decision_model=DECISION)
+                    if frozen:
+                        kwargs.update(url=transport_module.DEFAULT_URL, decision_prompt=transport_module.SYSTEM,
+                                      review_prompt=transport_module.REVIEW_SYSTEM, connect_timeout=20)
+                    elif ds == 'SatNav':
+                        from SatNav.prompts import navigation_prompts
+                        kwargs['decision_prompt'], kwargs['review_prompt'] = navigation_prompts()
+                    model = Model(directory/'requests',REVIEW,os.environ['DASHSCOPE_API_KEY'],
                                   max_requests=72 if ds=='SatNav' else 48, **kwargs)
                     model.replay_known_errors = protocol.get('repair_shared_errors',False)
                     sam_agent,dino_agent = sam,dino
@@ -404,7 +411,7 @@ def worker(task):
 
 def report(out, replacement=None):
     from shapely.geometry import Polygon
-    from navcore.budget import PRICES
+    from navcore.metrics import avdn_success
     protocol = read(out/'protocol.json')
     fixes = {}
     if replacement:
@@ -439,7 +446,7 @@ def report(out, replacement=None):
                     a = Polygon(final['evaluation_polygon_xy_m']) if final else Polygon()
                     b = Polygon(gt['evaluation_polygon_xy_m'])
                     value = a.intersection(b).area/a.union(b).area
-                    ok = value>.4
+                    ok = avdn_success(value)
                 elif ds=='CityNav':
                     value = math.dist(final['center_xy_m'],gt['goal_xy_m']) if final else None
                     ok = value is not None and value<=20
@@ -451,11 +458,8 @@ def report(out, replacement=None):
                 assert all(model==(REVIEW if mode=='review' else DECISION) for mode,model in roles)
                 mem = [x for x in requests if 'keyframe_history' in x['context']]
                 assert all(x['context']['mode']=='decision' for x in mem)
-                cost = read(directory/'budget.json')['charged_cny']
                 metered = [(x['model'],x['response']['usage']) for x in requests
                            if {'input_tokens','output_tokens'} <= set((x.get('response') or {}).get('usage') or {})]
-                equivalent_cny = sum((u['input_tokens']*PRICES[m]['input'] +
-                                      u['output_tokens']*PRICES[m]['output'])/1e6 for m,u in metered)
                 revisions = []
                 if mem:
                     revisions = [e for e in read(directory/'trace.json')['events']
@@ -470,9 +474,7 @@ def report(out, replacement=None):
                 row[arm] = dict(success=ok,value=value,terminal=r['termination'],requests=len(requests),
                                 input_sha256=r['input_sha256'], first_nonhistory_divergence=off_prefix,
                                 actual20=(math.dist(r['actual_stop_xy_m'],gt['goal_xy_m'])<=20) if ds=='CityNav' else None,
-                                charged_cny=cost,
                                 usage_unavailable=len(requests)-len(metered),
-                                logical_cny_with_usage=equivalent_cny,
                                 geometric_repairs=sum(e['kind']=='history_motion_repair' for e in revisions),
                                 history_reads=len(mem),replays=sum(bool(x.get('prefix_replayed')) for x in requests),
                                 errors=sum(x.get('status')!='ok' for x in requests),
@@ -493,11 +495,7 @@ def report(out, replacement=None):
             summary.update(actual20={k:sum(r[k]['actual20'] for r in paired) for k in ('baseline','keyframe')})
             summary['actual20_gained'] = sum(r['keyframe']['actual20'] and not r['baseline']['actual20'] for r in paired)
             summary['actual20_lost'] = sum(r['baseline']['actual20'] and not r['keyframe']['actual20'] for r in paired)
-        if ds=='AVDN':
-            summary['iou_gt03'] = {k:sum(r[k]['value']>.3 for r in paired) for k in ('baseline','keyframe')}
-            summary['iou_gt03_gained'] = sum(r['keyframe']['value']>.3 and r['baseline']['value']<=.3 for r in paired)
-            summary['iou_gt03_lost'] = sum(r['baseline']['value']>.3 and r['keyframe']['value']<=.3 for r in paired)
-        for key in ('requests','errors','replays','history_reads','charged_cny','logical_cny_with_usage',
+        for key in ('requests','errors','replays','history_reads',
                     'usage_unavailable','geometric_repairs'):
             summary[key] = {arm:round(sum(r[arm][key] for r in paired),6) for arm in ('baseline','keyframe')}
         summary['pricing_refusals'] = {arm:sum(r[arm]['terminal']=='pricing_configuration_limit' for r in paired)
@@ -521,7 +519,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command',choices=['run','resume','report'])
     parser.add_argument('--out',type=Path,required=True)
-    parser.add_argument('--base',choices=('strong','current'),default='strong')
+    parser.add_argument('--base',choices=('strong','current'),default='current')
     parser.add_argument('--baseline-from',type=Path)
     parser.add_argument('--cross-base-prefix',action='store_true',
                         help='Allow a different baseline backbone; each input still requires exact replay matching')

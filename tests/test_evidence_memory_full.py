@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 from evidence_memory_full_run import aggregate
-from AVDN.agent.io import save_json, load_json
+from navcore.io import save_json, load_json
 
 
 class FullReportTests(unittest.TestCase):

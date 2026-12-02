@@ -1,10 +1,20 @@
-"""Hash and snapshot the same sources, including shared navigation policies."""
+"""Default limits for the shared navigation loop and request journal."""
 import hashlib
 import json
-from pathlib import Path
 import shutil
+from pathlib import Path
+
+MAX_ROUNDS = 12
+MAX_TOOLS_PER_ROUND = 2
+MAX_REQUESTS = 48
+MAX_OUTPUT_TOKENS = 2048
+
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class Halt(RuntimeError):
+    """A terminal condition recorded in the episode result."""
 
 
 def sources(packages):
@@ -39,10 +49,11 @@ def replay_prefix(client, path, signature, context, assets, model, system, think
     if (replayable and all(source.get(key) == value for key, value in settings.items())
             and digest(source.get('context')) == digest(context)
             and [a['sha256'] for a in source.get('assets', [])] == [a['sha256'] for a in assets]):
-        record = dict(source, signature=signature, context=context, assets=assets,
+        metadata = {k: v for k, v in source.items() if k not in
+                    ('reservation', 'reservation_cny', 'budget_path', 'reserved_output_tokens')}
+        record = dict(metadata, signature=signature, context=context, assets=assets,
                       prefix_replayed=True, prefix_source=str(source_path.resolve()),
-                      prefix_source_sha256=hashlib.sha256(raw).hexdigest(),
-                      reservation=None, reservation_cny=0, budget_path=str(client.budget.path.resolve()))
+                      prefix_source_sha256=hashlib.sha256(raw).hexdigest())
         save_json(path, record)
         if status=='ok':
             client.successful_views.update(a['view_id'] for a in assets)

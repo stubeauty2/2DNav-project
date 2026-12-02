@@ -13,8 +13,8 @@ OUT=Path('C:/Levir/2DNav/2DNav-project/out/23_citynav500_decision35/20261103')
 
 
 def main():
-    from CityNav.initialization.cli import run
-    from CityNav.initialization.client import DEFAULT_URL
+    from CityNav.initialization import run
+    from navcore.transport import DEFAULT_URL
     switch_path=OUT/'initialization/model_switch.json'
     switched=switch_path.exists()
     input_path=OUT/('initialization/remaining_flash_inputs.jsonl' if switched else 'initialization/agent_inputs.jsonl')

@@ -1,10 +1,11 @@
 """Offline evaluator only: navigation runtime never imports this module."""
 from pathlib import Path
+from navcore.metrics import avdn_success
 from collections import Counter
 import numpy as np
 from shapely.geometry import Polygon, Point
-from shapely import make_valid
-from AVDN.tools.runtime import read_jsonl, load_json, save_json
+from shapely.validation import make_valid
+from AVDN.agent.io import read_jsonl, load_json, save_json
 from AVDN.tools.geometry import project, square_bbox, world, box_points
 
 def polygon(points):
@@ -20,7 +21,7 @@ def candidate_correct(candidate, dataset, gt, views):
         return np.linalg.norm(np.asarray(candidate['center_xy_m'])-gt['goal_xy_m'])<=20
     v=views[candidate['view_id']]
     square=project(v['pixel_to_world'],square_bbox(candidate['bbox_pixels']))
-    return iou(square,gt['evaluation_polygon_xy_m'])>0.3
+    return avdn_success(iou(square,gt['evaluation_polygon_xy_m']))
 
 def evaluate(folder):
     folder=Path(folder)
@@ -69,7 +70,7 @@ def evaluate(folder):
                  actual_stop_distance_m=float(np.linalg.norm(np.asarray(result['actual_stop_xy_m'])-gt['goal_xy_m'])))
         if dataset=='AVDN':
             value=iou(final['evaluation_polygon_xy_m'],gt['evaluation_polygon_xy_m']) if final else None
-            row.update(iou=value,success=value is not None and value>0.3)
+            row.update(iou=value,success=avdn_success(value))
         else:
             value=float(np.linalg.norm(np.asarray(final['center_xy_m'])-gt['goal_xy_m'])) if final else None
             row.update(prediction_distance_m=value,success=value is not None and value<=20)
@@ -93,7 +94,7 @@ def evaluate(folder):
         failure_categories=dict(Counter(r['failure_category'] for r in rows if not r['success'])),
         note='Coverage is geometric observation opportunity, not proof of visible facade attributes or a grounding fault.',
         tool_evidence_note='Tool availability and calls are recorded per episode; availability alone is not acceptance.',
-        successes_iou_gt04=sum(r.get('iou') is not None and r['iou']>0.4 for r in rows) if private and private[0]['dataset']=='AVDN' else None,
+        successes_iou_gt04=sum(r['success'] for r in rows) if private and private[0]['dataset']=='AVDN' else None,
         rows=rows)
     save_json(folder/'evaluation.json',report)
     return {k:v for k,v in report.items() if k!='rows'}

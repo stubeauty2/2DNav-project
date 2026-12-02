@@ -1,45 +1,17 @@
 """Extract public instruction phases; no map annotations or evaluator imports."""
-import json
 import copy
+import json
 import math
 import os
 from pathlib import Path
-from AVDN.agent.io import read_jsonl, write_jsonl, save_json, load_json, digest
-from AVDN.initialization.client import call_model, DEFAULT_URL
-from AVDN.initialization.budget import RequestBudget
+
+from navcore.io import digest, load_json, read_jsonl, save_json, write_jsonl
+from navcore.transport import DEFAULT_URL, call_model
 
 REGIONS = {f'{y}_{x}': [u,v] for y,v in [('upper',200),('middle',500),('lower',800)]
            for x,u in [('left',200),('center',500),('right',800)]}
 FIELDS = {'landmark','distance_m','arrival_region','turn_direction','turn_deg','align_region'}
-SYSTEM = '''Extract an ordered flight plan from the provided UAV instruction only.
-Return JSON with exactly {"legs": [...], "unsupported_reason": null|string}.
-Each leg has exactly:
-{"landmark": "visual description of the object reached by THIS forward leg",
- "distance_m": number|null, "arrival_region": string|null,
- "turn_direction": "left"|"right"|null, "turn_deg": number|null,
- "align_region": string|null}.
-There is one leg per FORWARD traversal, ending at a landmark or final stopping cue.
-The turn fields describe the turn AFTER reaching this leg's landmark, before the
-next forward traversal. Keep the last leg's turn fields null. Do not create a
-separate leg for an in-place rotation. Include the final destination as the last leg.
-distance_m is present only for an explicitly stated distance of that forward leg.
-turn_deg is the positive magnitude only when explicitly stated; never infer it
-from quadrant words. Preserve a qualitative turn direction when its angle is unknown.
-arrival_region is the object's image region BEFORE turning; align_region is its
-image region AFTER turning. Use only these normalized labels:
-upper_left, upper_center, upper_right, middle_left, middle_center, middle_right,
-lower_left, lower_center, lower_right. Map top/bottom/mid/low synonyms accordingly.
-Do not mistake a regional condition for the object's visual identity. A description
-can retain relationships like "pool in the backyard", but exclude turn instructions.
-No numeric distance, turn, position or waypoint may be invented. Missing stays null.
-If a phase or turn cannot be represented unambiguously, return legs=[] and explain
-unsupported_reason. Never use outside knowledge or coordinates.
-Example: "Forward until red roof is lower right. Turn right until upper middle.
-Forward 90m to blue pool at lower left. Stop." gives two legs:
-[{"landmark":"red roof","distance_m":null,"arrival_region":"lower_right",
-  "turn_direction":"right","turn_deg":null,"align_region":"upper_center"},
- {"landmark":"blue pool","distance_m":90,"arrival_region":"lower_left",
-  "turn_direction":null,"turn_deg":null,"align_region":null}].'''
+from SatNav.prompts import PLAN_SYSTEM as SYSTEM
 
 
 def validate_plan(value, *, allow_qualitative=False):
@@ -110,7 +82,6 @@ def prepare_plans(root, model='qwen3.7-flash', *, allow_qualitative=False):
     root=Path(root)
     key=os.environ.get('DASHSCOPE_API_KEY') or os.environ.get('API_KEY')
     if not key:raise ValueError('Configure API key in environment')
-    budget=RequestBudget(root/'semantic_plan_budget.json',None,save_json)
     outcomes=[]
     for episode in read_jsonl(root/'episodes.jsonl'):
         # Whitelist the instruction only. No environment, annotation, GT or coordinates.
@@ -122,16 +93,13 @@ def prepare_plans(root, model='qwen3.7-flash', *, allow_qualitative=False):
             if record['signature']!=signature:raise ValueError('Plan input changed; use a fresh run directory')
             if record['status']=='pending':raise ValueError('Uncertain request; do not auto reissue')
         else:
-            reservation=budget.reserve(model,messages,2048)
-            record=dict(signature=signature,status='pending',messages=messages,model=model,reservation=reservation)
+            record=dict(signature=signature,status='pending',messages=messages,model=model)
             save_json(path,record)
             try:
                 response=call_model(DEFAULT_URL,model,key,messages,timeout=180,connect_timeout=90,
                                     enable_thinking=False,max_tokens=2048,response_format={'type':'json_object'})
-                budget.settle(reservation,response.get('usage'))
                 record.update(status='ok' if response['status']==200 else 'api_error',response=response)
             except Exception as exc:
-                budget.settle(reservation,None)
                 record.update(status='api_error',error=type(exc).__name__)
             save_json(path,record)
         row=dict(episode_id=episode['episode_id'],status=record['status'])

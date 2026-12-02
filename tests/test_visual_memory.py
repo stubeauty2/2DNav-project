@@ -6,8 +6,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from AVDN.tools.geometry import project
-from AVDN.tools.visual_memory import build_memory_view
+from navcore.geometry import project
+from navcore.views import build_memory_view
 
 
 class VisualMemoryTests(unittest.TestCase):
@@ -15,10 +15,10 @@ class VisualMemoryTests(unittest.TestCase):
         import copy
         import hashlib
         import json
-        from AVDN.agent.io import read_jsonl
+        from navcore.io import read_jsonl
         from AVDN.navigation import Agent
-        from AVDN.tools.sam3 import SAM3
-        from SatNav.environment import Environment
+        from navcore.grounding import SAM3
+        from SatNav.adapter import Environment
 
         source = Path('out/satnav/pilot_20261109/inputs.jsonl')
         if not source.exists():

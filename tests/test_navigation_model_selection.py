@@ -6,9 +6,8 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
-from AVDN.agent.io import save_json
-from AVDN.agent.contracts import validate_action
-from AVDN.tools.llm import AgentBudget, Model
+from AVDN.contracts import validate_action
+from AVDN.navigation import Model
 
 
 class ModelSelectionTests(unittest.TestCase):
@@ -34,9 +33,8 @@ class ModelSelectionTests(unittest.TestCase):
         response = dict(status=200, text='{}', usage=dict(input_tokens=10, output_tokens=2))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            model = Model(root / 'requests', AgentBudget(root / 'budget.json', None, save_json),
-                          'qwen3.7-flash', 'test-only')
-            with patch('AVDN.tools.llm.call_model', return_value=response) as call:
+            model = Model(root / 'requests', 'qwen3.7-flash', 'test-only')
+            with patch('AVDN.navigation.call_model', return_value=response) as call:
                 record = model.request(context, [])
                 transmitted = json.loads(call.call_args.args[3][1]['content'][0]['text'])
             self.assertEqual(transmitted['memory'], dict(
@@ -68,9 +66,8 @@ class ModelSelectionTests(unittest.TestCase):
         response = dict(status=200, text='{}', usage=dict(input_tokens=10, output_tokens=2))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            budget = AgentBudget(root / 'budget.json', None, save_json)
-            model = Model(root / 'requests', budget, 'qwen3.7-flash', 'test-only')
-            with patch('AVDN.tools.llm.call_model', return_value=response) as call:
+            model = Model(root / 'requests', 'qwen3.7-flash', 'test-only')
+            with patch('AVDN.navigation.call_model', return_value=response) as call:
                 for mode in ('decision', 'review'):
                     record = model.request(dict(mode=mode), [])
                     self.assertEqual(record['model'], 'qwen3.7-flash')

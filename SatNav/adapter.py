@@ -1,11 +1,17 @@
 """Offline preparation. Public inputs and evaluator truth are kept separate."""
 import json
 import math
+import random
 from pathlib import Path
 
 import numpy as np
 import rasterio
+from PIL import Image
 from rasterio.warp import transform
+from rasterio.windows import Window
+
+from navcore.io import digest, save_json, write_jsonl
+from navcore.views import Environment as BaseEnvironment
 
 
 def local_xy(position, origin):
@@ -57,3 +63,63 @@ def load_episodes(root, split):
                        success_radius_m=30.)
         image = root / 'scenes_release/scenes' / (episode['scene_id'] + '.tif')
         yield ident, public, private, dict(image=image, origin=episode['start_position'])
+
+
+class RasterImage:
+    def __init__(self, path):
+        self.dataset = rasterio.open(path)
+        self.size = (self.dataset.width, self.dataset.height)
+        if self.dataset.count < 3:
+            raise ValueError('Scene must provide RGB bands')
+
+    def crop(self, box):
+        left, top, right, bottom = box
+        rgb = self.dataset.read([1, 2, 3], window=Window(left, top, right-left, bottom-top))
+        if rgb.dtype != np.uint8:
+            raise ValueError('Expected uint8 RGB scene')
+        return Image.fromarray(np.moveaxis(rgb, 0, -1), 'RGB')
+
+    def close(self):
+        self.dataset.close()
+
+
+class Environment(BaseEnvironment):
+    def __init__(self, specification, output):
+        self.spec = specification
+        self.output = Path(output)
+        self.output.mkdir(parents=True, exist_ok=True)
+        self.image = RasterImage(specification['image_path'])
+        if list(self.image.size) != specification['image_size']:
+            self.image.close()
+            raise ValueError('Raster dimensions changed')
+        self.views = {}
+
+
+def prepare(dataset, output, count=5, seed=20261109):
+    output = Path(output)
+    if count < 1:
+        raise ValueError('count must be positive')
+    if (output / 'sample_manifest.json').exists():
+        raise ValueError('Sample already frozen; use a new output directory')
+    public, truth = [], []
+    for split in ('val_seen', 'val_unseen'):
+        rows = list(load_episodes(dataset, split))
+        # One language episode per trajectory; deterministic selection before inference.
+        unique = {}
+        for row in rows:
+            private = row[2]
+            unique.setdefault((private['scene_id'], str(private['trajectory_id'])), []).append(row)
+        rng = random.Random(str(seed) + split)
+        groups = rng.sample(sorted(unique), min(count, len(unique)))
+        for group in groups:
+            ident, agent, private, context = rng.choice(unique[group])
+            public.append(dict(episode_id=ident, agent_input=agent, environment=raster_spec(**context)))
+            truth.append(private)
+    output.mkdir(parents=True, exist_ok=True)
+    write_jsonl(output / 'inputs.jsonl', public)
+    write_jsonl(output / 'evaluator_only.jsonl', truth)
+    save_json(output / 'sample_manifest.json', dict(seed=seed, count_per_split=count,
+              selection='uniform distinct scene/trajectory pairs, then uniform instruction within pair',
+              episode_ids=[p['episode_id'] for p in public], public_sha256=digest(public),
+              observation_protocol='project continuous-action adapter; 100 m footprint, 768 px rendering; not native SatSim action parity'))
+    return dict(count=len(public), output=str(output.resolve()))

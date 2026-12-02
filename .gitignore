@@ -5,7 +5,8 @@ sam3_outputs/
 # Generated outputs, local tests, and dataset files
 out/
 datasets/
-tests/
+/tests/*
+!/tests/navigation/
 tmp/
 
 # Keep regression checks for both navigation implementations.

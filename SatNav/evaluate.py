@@ -2,7 +2,8 @@
 import math
 import statistics
 from pathlib import Path
-from AVDN.agent.io import read_jsonl, load_json, save_json
+
+from navcore.io import load_json, read_jsonl, save_json
 
 
 def evaluate(root):

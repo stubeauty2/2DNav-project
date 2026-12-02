@@ -1,16 +1,62 @@
 """Instruction-conditioned retrieval over delivered views and executed poses."""
-import math
 import json
-from importlib import import_module
+import math
 import re
 from dataclasses import dataclass
+from importlib import import_module
 
 import numpy as np
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
-from .geometry import bearing, box_points, offset, project, rect_corners
-from .mosaic import build_memory_view, pack_history
+from navcore.views import build_memory_view, pack_history
+
+from .geometry import bearing, box_points, normalized, offset, project, rect_corners
+
+RETRIEVAL_VARIANTS = ('retrieval', 'landmark_retrieval', 'conditional_landmark_retrieval', 'map_retrieval',
+                      'witness_retrieval', 'transition_retrieval', 'corroborated_retrieval', 'route_phase_retrieval',
+                      'bearing_retrieval', 'referent_retrieval', 'referent_sham', 'reference_extent_retrieval')
+COVERAGE_CORRECTIONS = ('coverage_correction', 'action_conditioned_correction', 'retained_scan_correction')
+CORRECTION_VARIANTS = ('correction', 'motion_correction', 'route_correction', *COVERAGE_CORRECTIONS,
+                       'branch_correction', 'ongoing_correction')
+SECTOR_VARIANTS = ('sector_text_scan', 'sector_scan')
+RECALL_VARIANTS = ('recall', 'temporal_recall', 'context_recall', 'dispute_recall')
+FRONTIER_VARIANTS = ('frontier', 'lookahead_frontier', 'reviewed_frontier', 'course_frontier', 'mapped_course_frontier',
+                     'information_frontier')
+REGISTRATION_VARIANTS = ('view_registration', 'instance_registration')
+HISTORY_COMPONENTS = (*RETRIEVAL_VARIANTS, *CORRECTION_VARIANTS, *SECTOR_VARIANTS, *RECALL_VARIANTS,
+                      *FRONTIER_VARIANTS, 'resume_search', *REGISTRATION_VARIANTS)
+
+
+def history_policy(value):
+    if value in ('off', 'keyframe'):
+        return value
+    parts = value.split('+')
+    if len(set(parts)) != len(parts) or any(p not in HISTORY_COMPONENTS for p in parts):
+        raise ValueError('Use off, keyframe or a + combination of ' + ', '.join(HISTORY_COMPONENTS))
+    if len(set(parts).intersection(RETRIEVAL_VARIANTS)) > 1:
+        raise ValueError('Select one keyframe retrieval variant')
+    if len(set(parts).intersection(CORRECTION_VARIANTS)) > 1:
+        raise ValueError('Select one correction variant')
+    if len(set(parts).intersection(SECTOR_VARIANTS)) > 1:
+        raise ValueError('Select one secondary sector scan')
+    if set(parts).intersection(COVERAGE_CORRECTIONS) and set(parts).intersection(SECTOR_VARIANTS):
+        raise ValueError('Coverage correction already configures the secondary sector scan')
+    if 'branch_correction' in parts and 'resume_search' in parts:
+        raise ValueError('Branch correction includes resumption')
+    if 'ongoing_correction' in parts and set(parts).intersection(FRONTIER_VARIANTS):
+        raise ValueError('Ongoing correction includes the active viewpoint search')
+    if len(set(parts).intersection(RECALL_VARIANTS)) > 1:
+        raise ValueError('Select one review recall variant')
+    if len(set(parts).intersection(FRONTIER_VARIANTS)) > 1:
+        raise ValueError('Select one frontier variant')
+    if len(set(parts).intersection(REGISTRATION_VARIANTS)) > 1:
+        raise ValueError('Select one cross-view registration variant')
+    return '+'.join(p for p in HISTORY_COMPONENTS if p in parts)
+
+
+def uses_sector_plan(policy):
+    return bool(set(policy.split('+')).intersection((*SECTOR_VARIANTS, *COVERAGE_CORRECTIONS)))
 
 
 def angle_delta(a, b):
@@ -21,6 +67,34 @@ def words(text):
     return set(re.findall(r"[a-z0-9]+", text.lower())) - {
         "the", "and", "with", "from", "that", "this", "then", "towards", "near",
         "to", "of", "in", "on", "a", "at", "it", "is", "you", "your", "there"}
+
+
+def same_pose(main, prior):
+    return np.allclose(main['world_corners_xy_m'], prior['world_corners_xy_m'], rtol=0, atol=1e-5)
+
+
+def review_visits(agent):
+    """Bind past final reviews to their ground region, main camera and inspected close-up."""
+    visits = []
+    target = closeup = None
+    for i, event in enumerate(agent.events):
+        kind = event['kind']
+        if kind == 'candidate':
+            target = event.get('target')
+            closeup = None
+        elif kind == 'review_created':
+            closeup = event['view']['view_id']
+        elif kind == 'review_result' and target == 'final':
+            candidate = event['candidate']
+            verdict = event['answer']['verdict']
+            view = agent.env.views.get(candidate['view_id'])
+            if view and verdict in ('reject', 'uncertain'):
+                polygon = Polygon(candidate['polygon_xy_m'])
+                if polygon.is_valid and polygon.area > 0:
+                    visits.append(dict(index=i, round=event['round'], polygon=polygon, pose=agent.main_parent(view),
+                                       closeup=closeup, verdict=verdict, reason=event['answer']['reason']))
+            target = None
+    return visits
 
 
 @dataclass
@@ -213,6 +287,30 @@ def geometry_suggestion(agent, frames, selected, context):
                 turn_deg=turn, step_scale=step, reason=purpose))
 
 
+def corresponding_frame(frames, region, had_unresolved):
+    """Find an earlier camera that exposes the same physical region with a complementary bearing or margin."""
+    now = frames[-1]
+    center = region.centroid
+    if not now.area.covers(center):
+        return None
+    margin = center.distance(now.area.boundary) / now.view['height_m']
+    best = None
+    for ref in frames[:-1]:
+        if ref.pose == now.pose or not ref.area.covers(center):
+            continue
+        visibility = ref.area.intersection(region).area / region.area
+        if visibility < .8:
+            continue
+        gain = center.distance(ref.area.boundary) / ref.view['height_m'] - margin
+        rotation = abs(angle_delta(ref.heading, now.heading))
+        if not ((margin < .12 and gain > .08) or (had_unresolved and rotation >= 35)):
+            continue
+        utility = visibility * (max(0., gain) + .4 * min(1., rotation / 90) + .15 * bool(ref.anchors))
+        if best is None or utility > best[0]:
+            best = utility, ref
+    return best[1] if best else None
+
+
 def proposed_position(agent, frame, action):
     """Project the draft with the same public geometry as the environment."""
     mode = action.get('mode')
@@ -229,6 +327,112 @@ def proposed_position(agent, frame, action):
     else:
         raise ValueError('Unknown explore mode')
     return agent.env.check_position(xy)
+
+
+def project_invalid_offset(agent, main, action):
+    """Project an out-of-bounds request onto a reachable direction with observed route continuity."""
+    if action.get('mode') != 'offset':
+        return None
+    height, width = main['height_m'], main['width_m']
+    turn, requested = action['turn_deg'], action['step_scale']
+    original, _ = offset(agent.position, agent.heading, turn, requested, height)
+    try:
+        agent.env.check_position(original)
+        return None
+    except ValueError:
+        pass
+    bounds = Polygon(project(np.linalg.inv(agent.env.spec['world_to_raster']),
+                             box_points([0, 0, *agent.env.spec['image_size']])))
+    seen = unary_union([Polygon(v['world_corners_xy_m']) for v in agent.memory['visits']])
+    best = None
+    # First preserve the requested bearing. Near a corner, search along the two boundary tangents.
+    for deviation in (0, -30, 30, -60, 60, -85, 85):
+        candidate_turn = angle_delta(turn + deviation, 0)
+        low, high = 0., min(requested, .8)
+        for _ in range(14):
+            step = (low + high) / 2
+            xy, _ = offset(agent.position, agent.heading, candidate_turn, step, height)
+            try:
+                agent.env.check_position(xy)
+                low = step
+            except ValueError:
+                high = step
+        step = math.floor(.9 * low * 1000) / 1000
+        if step < .12:
+            continue
+        xy, heading = offset(agent.position, agent.heading, candidate_turn, step, height)
+        field = Polygon(rect_corners(xy, heading, width, height))
+        valid = field.intersection(bounds)
+        coverage = valid.difference(seen).area / field.area
+        if valid.area < .4 * field.area:
+            continue
+        progress = step * math.cos(math.radians(deviation))
+        score = progress + .5 * coverage - .2 * abs(deviation) / 90
+        if best is None or score > best[0]:
+            repair = dict(action='explore', mode='offset', turn_deg=candidate_turn, step_scale=step,
+                          reason='Preserve the intended travel direction within the observed map boundary.')
+            best = score, dict(action=repair, requested_xy_m=original, proposed_xy_m=xy,
+                               new_fraction=round(coverage, 4), heading_change_deg=deviation)
+    return best[1] if best else None
+
+
+def untraveled_leg(agent, context, main):
+    """Recover the world bearing of a spoken travel instruction when repeated inspections made no progress."""
+    init = context['initialization']
+    origin = context['initial_pose']['xy_m']
+    heading = init.get('direction')
+    route = context.get('semantic_route') or {}
+    if route:
+        if route.get('explicit_distance_reached'):
+            return None
+        origin, heading = route['phase_start_xy_m'], route['phase_heading_deg']
+    if heading is None or (context.get('uncertain_search_prior') or {}).get('area_reached'):
+        return None
+    if (context.get('partial_language_route') or {}).get('prefix_reached'):
+        return None
+    if not route and agent.memory.get('confirmed_auxiliary'):
+        return None
+    text = ' '.join(t['text'] for t in context.get('turns', [])) or context.get('instruction_raw', '')
+    if not re.search(r'\b(move|go|fly|proceed|continue|head|travel|advance|cross|pass|turn|follow|passing|crossing)\b', text, re.I):
+        return None
+    recent = {v['round'] for v in review_visits(agent) if v['round'] >= agent.round - 4 and same_pose(main, v['pose'])}
+    if len(recent) < 2:
+        return None
+    height = main['height_m']
+    axis = np.array([math.sin(math.radians(heading)), math.cos(math.radians(heading))])
+    origin = np.asarray(origin)
+    positions = [np.asarray(v['xy_m']) - origin for v in agent.trajectory]
+    # Crossing the leg once is sufficient, including when a later view returns to its origin.
+    projected = [float(x @ axis) for x in positions]
+    if max(projected) >= .35 * height or np.linalg.norm(positions[-1]) > .8 * height:
+        return None
+    turn = round(angle_delta(heading, agent.heading), 3)
+    for step in (.45, .3, .18):
+        xy, _ = offset(agent.position, agent.heading, turn, step, height)
+        try:
+            agent.env.check_position(xy)
+        except ValueError:
+            continue
+        return dict(origin_xy_m=origin.tolist(), instruction_heading_deg=heading,
+                    traveled_along_leg_m=round(max(projected), 3), failed_rounds=sorted(recent),
+                    action=dict(action='explore', mode='offset', turn_deg=turn, step_scale=step,
+                                reason='Follow the directed instruction leg before reinspecting this neighborhood.'))
+    return None
+
+
+def passage_in_first_instruction(turns):
+    """A leg can disambiguate a fresh candidate when the operator placed another object before it."""
+    text = next((t['text'] for t in turns if t['role'] == 'INS'), '')
+    statements = ' '.join(m[1] for m in re.finditer(r'([^.!?]+)([.!?]|$)', text) if m[2] != '?')
+    for movement in re.finditer(r'\b(?:pass(?:ing)?(?:\s+over)?|cross(?:ing)?|(?:fly|flying|go|going)\s+over)\s+', statements, re.I):
+        before = statements[max(0,movement.start()-28):movement.start()]
+        after = statements[movement.end():]
+        if re.search(r"(?:\bnot|\bnever|n't)\s*$",before,re.I) or re.match(r'(?:your |the )?(?:target|destination)\b',after,re.I):
+            continue
+        if re.search(r'\bafter\s*$',before,re.I) or re.search(
+                r'\b(?:then|next|first|second|third|fourth|destination|look for|you will (?:find|reach))\b', after, re.I):
+            return True
+    return False
 
 
 def revision_reason(agent, context, frames, draft, suggestion):
@@ -265,14 +469,22 @@ def revision_reason(agent, context, frames, draft, suggestion):
 
 class KeyframeHistory:
     """Decision-side client decorator, also usable with frozen evaluation runtimes."""
-    def __init__(self, agent, client):
+    def __init__(self, agent, client, retrieval=True, correction=True, project_boundary=False, compare_poses=False,
+                 condition_on_action=False):
         self.agent = agent
         self.client = client
+        self.retrieval = retrieval
+        self.correction = correction
+        self.project_boundary = project_boundary
+        self.condition_on_action = condition_on_action
+        self.compare_poses = compare_poses
+        self.aligned_legs = set()
+        self.inspected_pairs = []
         self.map_ids = set()
         self.revised_rounds = set()
         dataset = 'CityNav' if agent.episode['agent_input']['dataset'] == 'CityNav' else 'AVDN'
-        self.parse = import_module(dataset + '.tools.llm').parse_action
-        self.validate = import_module(dataset + '.agent.contracts').validate_action
+        self.parse = import_module(dataset + '.navigation').parse_action
+        self.validate = import_module(dataset + '.contracts').validate_action
 
     def read_action(self, record, validate=False):
         if record.get('status') == 'ok':
@@ -290,13 +502,88 @@ class KeyframeHistory:
     def successful_views(self):
         return self.client.successful_views - self.map_ids
 
+    def compare_earlier(self, context, views, original, draft):
+        a = self.agent
+        try:
+            source = a.env.view(draft['view_id'], self.successful_views)
+            region = Polygon(a.env.locate(source, draft['bbox'])['polygon_xy_m'])
+        except (KeyError, TypeError, ValueError):
+            return original
+        frames = frame_graph(a, views[0])
+        if len(frames) < 2 or not same_pose(a.main_parent(source), views[0]):
+            return original
+        ref = corresponding_frame(frames, region, bool(review_visits(a)))
+        if ref is None:
+            return original
+        pair = (ref.pose, frames[-1].pose)
+        if any(p == pair and r.intersection(region).area >= .65*r.union(region).area for p,r in self.inspected_pairs):
+            return original
+        self.inspected_pairs.append((pair, region))
+        self.revised_rounds.add(a.round)
+        points = list(region.exterior.coords)[:-1]
+        evidence = []
+        for frame in (frames[-1], ref):
+            xy = np.asarray(normalized(frame.view, points))
+            box = np.clip([*xy.min(axis=0), *xy.max(axis=0)], 0, 1000)
+            evidence.append(dict(view_id=frame.view['view_id'], projected_box=np.round(box,1).tolist(),
+                                 heading_deg=frame.heading, visit=frame.index))
+        packet = dict(projections=evidence, draft=draft, instruction='The boxes reference the same ground area in '
+                      'two delivered camera views. Check its identity, extent and neighboring landmarks in both. '
+                      'Keep the proposed box if the second view agrees. You may zoom or refine the same physical '
+                      'object from a real view; unresolved identity still requires independent review.')
+        inputs = list(views)
+        if ref.view['view_id'] not in {v['view_id'] for v in inputs}:
+            inputs.append(ref.view)
+        revised = self.client.request(dict(context, cross_view_history=packet), inputs)
+        choice = self.read_action(revised, validate=True)
+        accept = False
+        view_id = choice.get('view_id')
+        if view_id in self.successful_views and view_id in a.env.views and view_id not in a.memory_view_ids:
+            if choice.get('action') == 'tool':
+                accept = choice.get('tool') == 'zoom' and context['optional_tools_remaining'] > 0
+            elif choice.get('action') == 'locate' and choice.get('target') == 'final':
+                try:
+                    proposal = Polygon(a.env.locate(a.env.views[view_id], choice['bbox'])['polygon_xy_m'])
+                    iou = region.intersection(proposal).area / region.union(proposal).area
+                    accept = .2 <= iou < .98 and .25 <= proposal.area / region.area <= 4
+                except (KeyError, TypeError, ValueError):
+                    pass
+        a.event('history_cross_view', source_view=ref.view['view_id'], accepted=accept, alternative=choice.get('action'))
+        return revised if accept else original
+
     def request(self, context, views):
         a = self.agent
         original = self.client.request(context, views)
+        if self.project_boundary and context['mode'] == 'decision' and context['rounds_remaining'] > 1:
+            draft = self.read_action(original, validate=True)
+            if draft.get('action') == 'locate' and draft.get('target') == 'final':
+                directed = untraveled_leg(a, context, views[0])
+                if (directed and self.condition_on_action and not context.get('semantic_route')
+                        and not passage_in_first_instruction(context.get('turns') or [])):
+                    a.event('history_preserved_candidate_review', view_id=draft['view_id'])
+                elif directed:
+                    key = (tuple(directed['origin_xy_m']), directed['instruction_heading_deg'])
+                    if key not in self.aligned_legs:
+                        self.aligned_legs.add(key)
+                        a.event('history_leg_progress', draft_request=self.cursor - 1, **directed)
+                        return dict(original, action_source='history_geometry',
+                                    response=dict(original['response'], text=json.dumps(directed['action'])))
+        if (self.project_boundary and context['mode'] == 'decision' and context['rounds_remaining'] > 1
+                and not any(context.get(k) for k in ('uncertain_search_prior', 'language_route_guidance',
+                                                      'partial_language_route', 'semantic_route'))):
+            draft = self.read_action(original, validate=True)
+            if draft.get('action') == 'explore' and draft.get('mode') == 'offset':
+                bounded = project_invalid_offset(a, views[0], draft)
+                if bounded:
+                    a.event('history_boundary_projection', draft_request=self.cursor - 1, **bounded)
+                    return dict(original, action_source='history_geometry',
+                                response=dict(original['response'], text=json.dumps(bounded['action'])))
         if (context['mode'] != 'decision' or len(a.memory['visits']) < 2
                 or a.round in self.revised_rounds or self.cursor + 2 > self.max_requests):
             return original
         draft = self.read_action(original)
+        if self.compare_poses and draft.get('action') == 'locate' and draft.get('target') == 'final':
+            return self.compare_earlier(context, views, original, draft)
         if draft.get('action') not in ('explore', 'give_up'):
             return original
         main = views[0]
@@ -311,12 +598,21 @@ class KeyframeHistory:
             turns = context.get('turns') or []
             latest = turns[-1].get('text','') if turns else ''
             query = ' '.join(filter(None, (context['initialization']['final_target'], latest)))
-        selected = retrieve(frames, query)
+        selected = retrieve(frames, query) if self.retrieval else frames[-3:-1]
         if not selected:
             return original
-        suggestion = geometry_suggestion(a, frames, selected, context)
+        suggestion = geometry_suggestion(a, frames, selected, context) if self.correction else None
         trigger = revision_reason(a, context, frames, draft, suggestion)
         if trigger is None:
+            return original
+        if not self.retrieval:
+            if suggestion and trigger in ('retry_after_invalid_move', suggestion['purpose']):
+                self.revised_rounds.add(a.round)
+                repair = suggestion['optional_action']
+                a.event('history_motion_repair', trigger=trigger, draft_request=self.cursor-1,
+                        executed_proposal=repair)
+                return dict(original, action_source='history_geometry',
+                            response=dict(original['response'], text=json.dumps(repair)))
             return original
         if trigger == 'retry_after_invalid_move':
             # A catalog jump can leave the previous photo hundreds of metres away.
@@ -366,13 +662,7 @@ class KeyframeHistory:
         camera_views = [v for v in views if v is not previous_map]
         self.revised_rounds.add(a.round)
         draft_index = self.cursor - 1
-        try:
-            revision = self.client.request(augmented, [*camera_views, pack_history(overview, selected)])
-        except RuntimeError as exc:
-            if str(exc) not in ('budget_limit', 'pricing_configuration_limit'):
-                raise
-            a.event('history_revision_skipped', trigger=trigger, reason=str(exc), draft_request=draft_index)
-            return original
+        revision = self.client.request(augmented, [*camera_views, pack_history(overview, selected)])
         choice = self.read_action(revision, validate=True)
         use_revision = bool(choice) and (not choice.get('view_id') or choice['view_id'] in self.successful_views)
         if draft['action'] == 'explore' and context['rounds_remaining'] > 1:
@@ -398,8 +688,106 @@ class KeyframeHistory:
 
 
 def enable_history(agent, mode):
-    if mode == 'keyframe':
-        agent.model = KeyframeHistory(agent, agent.model)
-    elif mode != 'off':
-        raise ValueError('Unknown history policy: ' + str(mode))
+    mode = history_policy(mode)
+    if mode == 'off':
+        return agent
+    components = {'retrieval', 'correction'} if mode == 'keyframe' else set(mode.split('+'))
+    if 'reference_extent_retrieval' in components:
+        if not hasattr(agent, 'reference_history'):
+            raise ValueError('Reference-extent retrieval requires the CityNav public landmark catalog')
+        agent.reference_history = True
+        agent.reference_recovery = 'branch_correction' in components
+    if components.intersection(RETRIEVAL_VARIANTS[1:]):
+        from navcore.history_route_map import LandmarkMemory, source_constraint
+        phase_sensitive = 'route_phase_retrieval' in components
+        require_support = 'corroborated_retrieval' in components
+        deferred = phase_sensitive or require_support or bool(components & {'transition_retrieval','reference_extent_retrieval'})
+        landmarks = LandmarkMemory(agent, defer_until_history=deferred,
+                                   wait_for_route_search=phase_sensitive, require_support=require_support)
+        if 'conditional_landmark_retrieval' not in components or source_constraint(landmarks.cues, agent.episode['agent_input']['turns']):
+            agent.history_landmarks = landmarks
+        components.add('retrieval')
+    raw_client = agent.model
+    if 'view_registration' in components:
+        from .history_registration import RegisteredHistory
+        raw_client = agent.model = RegisteredHistory(agent, raw_client)
+    if 'instance_registration' in components:
+        from navcore.history_registration import CorrespondenceHistory
+        raw_client = agent.model = CorrespondenceHistory(agent, raw_client)
+    conditioned = bool(components.intersection({'action_conditioned_correction', 'retained_scan_correction',
+                                                'branch_correction', 'ongoing_correction'}))
+    course_search = bool(components.intersection({'course_frontier', 'mapped_course_frontier', 'ongoing_correction'}))
+    if components.intersection({'branch_correction','resume_search'}) or course_search:
+        from .history_course import (
+            CourseProbe,
+            MappedCourseProbe,
+            resume_abandoned,
+            route_controller,
+        )
+        if components.intersection({'branch_correction','resume_search'}):
+            agent.history_resume = lambda: resume_abandoned(agent)
+        if components.intersection({'branch_correction','ongoing_correction'}) and not route_controller(agent):
+            components.add('motion_correction')
+        if course_search and route_controller(agent):
+            components.add('reviewed_frontier')
+    if components.intersection(SECTOR_VARIANTS) and hasattr(agent, 'enable_sector_search'):
+        agent.enable_sector_search(use_coverage='sector_scan' in components)
+    if components.intersection(COVERAGE_CORRECTIONS):
+        # Geometry-defined controllers already enforce the public route. Only their
+        # uncertain search phase admits an alternate camera. Unguided exploration
+        # can revise its next physical movement directly from the observed trajectory.
+        constrained = any(getattr(agent, key, None) for key in ('language_route','ray','search_prior','legs'))
+        if constrained:
+            if getattr(agent, 'search_prior', None) and hasattr(agent, 'enable_sector_search'):
+                if 'retained_scan_correction' in components:
+                    agent.enable_sector_search(use_coverage=True, exploration_only=True, retain_first=True)
+                elif conditioned:
+                    agent.enable_sector_search(use_coverage=True, exploration_only=True)
+                else:
+                    agent.enable_sector_search(use_coverage=True)
+        else:
+            components.add('motion_correction')
+    if 'motion_correction' in components:
+        from navcore.history_search import ObservationMotion
+        components.add('correction')
+        agent.history_motion = ObservationMotion(agent)
+    if 'route_correction' in components:
+        components.add('correction')
+        if hasattr(agent, 'make_route_motion'):
+            agent.history_motion = agent.make_route_motion()
+    if mode != 'keyframe' and 'retrieval' in components:
+        from navcore.history_search import revisit
+        agent.history_revisit = lambda: revisit(agent, raw_client)
+    if components & {'retrieval', 'correction'}:
+        agent.model = KeyframeHistory(agent, raw_client, 'retrieval' in components, 'correction' in components,
+                                      project_boundary=mode != 'keyframe' and 'correction' in components,
+                                      compare_poses=mode != 'keyframe' and 'retrieval' in components,
+                                      condition_on_action=conditioned)
+    witnessed_map = components & {'witness_retrieval', 'transition_retrieval', 'corroborated_retrieval', 'route_phase_retrieval',
+                                 'bearing_retrieval', 'referent_retrieval', 'referent_sham', 'reference_extent_retrieval'}
+    if 'map_retrieval' in components or witnessed_map:
+        from .history_route_map import RouteMapHistory
+        agent.model = RouteMapHistory(agent, agent.model, raw_client, require_witness=bool(witnessed_map))
+    if 'bearing_retrieval' in components:
+        from navcore.history_course import BearingHistory
+        agent.model = BearingHistory(agent, agent.model)
+    if components & {'referent_retrieval', 'referent_sham'}:
+        from navcore.history_registration import ReferentHistory
+        agent.model = ReferentHistory(agent, agent.model, raw_client, apply_choices='referent_sham' not in components)
+    if components.intersection({'lookahead_frontier', 'reviewed_frontier'}):
+        components.add('frontier')
+    if components & {'temporal_recall', 'context_recall', 'dispute_recall'}:
+        components.add('recall')
+    if components & {'recall', 'frontier'}:
+        from .history_search import SearchHistory
+        agent.model = SearchHistory(agent, agent.model, raw_client, components)
+    if 'lookahead_frontier' in components:
+        from navcore.history_course import LookaheadHistory
+        agent.model = agent.history_lookahead = LookaheadHistory(agent, agent.model, raw_client)
+    if course_search and 'reviewed_frontier' not in components:
+        probe = MappedCourseProbe if 'mapped_course_frontier' in components else CourseProbe
+        agent.model = agent.history_lookahead = probe(agent, agent.model, raw_client)
+    if 'information_frontier' in components:
+        from navcore.history_course import InformationProbe
+        agent.model = agent.history_lookahead = InformationProbe(agent, agent.model, raw_client)
     return agent

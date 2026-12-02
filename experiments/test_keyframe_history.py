@@ -55,8 +55,7 @@ class HistoryTests(unittest.TestCase):
     def test_replay_requires_an_unbroken_sequence_of_equal_inputs(self):
         for dataset in ('CityNav','AVDN'):
             with self.subTest(dataset=dataset), tempfile.TemporaryDirectory() as directory:
-                from navcore.budget import AgentBudget
-                llm=import_module(dataset+'.tools.llm')
+                llm=import_module(dataset+'.navigation')
                 root=Path(directory)
                 raw=root/'camera.png'
                 Image.new('RGB',(10,10),'blue').save(raw)
@@ -64,8 +63,7 @@ class HistoryTests(unittest.TestCase):
                           world_corners_xy_m=rect_corners([0,0],0,10,10))
                 answer=dict(status=200,text=json.dumps(dict(action='give_up',reason='fixture')),usage={})
                 def client(dest, source=None):
-                    budget=AgentBudget(root/dest/'budget.json',None,llm.save_json)
-                    return llm.Model(root/dest/'requests',budget,'qwen3.7-flash','fixture',
+                    return llm.Model(root/dest/'requests','qwen3.7-flash','fixture',
                                      prefix_directory=source,decision_model='qwen3.7-plus')
                 with patch.object(llm,'call_model',return_value=answer) as transport:
                     original=client('base')
@@ -132,8 +130,8 @@ class HistoryTests(unittest.TestCase):
 
     def test_agent_loop_reads_map_only_for_decision(self):
         from AVDN.navigation import Agent
-        from AVDN.tools.views import Environment
-        from AVDN.tools.sam3 import SAM3
+        from navcore.views import Environment
+        from navcore.grounding import SAM3
         class Client:
             def __init__(self):
                 self.max_requests=48

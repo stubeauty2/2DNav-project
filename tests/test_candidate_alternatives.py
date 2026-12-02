@@ -4,11 +4,11 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from AVDN.agent.contracts import validate_action
-from AVDN.agent.io import read_jsonl
+from AVDN.contracts import validate_action
+from navcore.io import read_jsonl
 from AVDN.navigation import Agent
-from AVDN.tools.sam3 import SAM3
-from SatNav.environment import Environment
+from navcore.grounding import SAM3
+from SatNav.adapter import Environment
 
 
 class AlternativeTests(unittest.TestCase):

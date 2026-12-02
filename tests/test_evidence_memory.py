@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import Mock
 
-from AVDN.tools.evidence_memory import EvidenceMemory
+from navcore.evidence_policy import EvidenceMemory
 
 
 class EvidenceTests(unittest.TestCase):
